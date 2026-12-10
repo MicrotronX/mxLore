@@ -1,12 +1,12 @@
 # mx_search Pagination Constraint
 
-⚡ **mx_search has NO server-side pagination** — there is no `offset` parameter (silently ignored), and `limit` is hard-capped at 50 by the server (`mx.Tool.Read.pas:477-479`: `if MaxLimit > 50 then MaxLimit := 50`). A single call is the only option per filter.
+⚡ **mx_search has NO server-side pagination** — there is no `offset` parameter (silently ignored), and `limit` is hard-capped at 50 by the server (`mx.Tool.Read.pas`, mx_search handler: `if MaxLimit > 50 then MaxLimit := 50`). A single call is the only option per filter.
 
 ⚡ **Coverage warning:** if the project has >50 docs, a single call CANNOT see them all. Use `doc_type` filtering to narrow the scope (e.g. one call per `doc_type='plan'`, `doc_type='spec'`, `doc_type='decision'` etc.) and merge the results.
 
 Doc types to iterate: plan, spec, decision, status, workflow_log, session_note, finding, reference, snippet, note, bugreport, feature_request, todo, assumption, lesson.
 
-If even per-type queries hit 50 docs, log a clear warning that cleanup/import may be incomplete and flag this for server enhancement (TODO: add real pagination to mx_search).
+If a per-type query hits 50 docs: cleanup aborts; import checks each candidate of that doc_type via `mx_search(query=<import title>, doc_type=<dt>, limit=5)` (title match) instead of trusting the inventory (`mx_batch_create` inserts duplicates). Import title = see SKILL.md "Import title".
 
 ## Per-doc_type loop pattern
 
@@ -14,11 +14,11 @@ If even per-type queries hit 50 docs, log a clear warning that cleanup/import ma
 all_docs = []
 for dt in [plan, spec, decision, session_note, workflow_log, reference, note, bugreport, feature_request, todo, assumption, lesson, finding, snippet, status]:
   page = mx_search(project='<slug>', doc_type=dt, limit=50)
-  if len(page) >= 50: log_warning("doc_type=" + dt + " hit 50-cap, possible truncation")
+  if len(page) >= 50: mark_capped(dt)  # import: per-candidate title search; cleanup: abort
   all_docs.extend(page)
 ```
 
-Build set from `all_docs`: `existing_slugs: set of string` (from slug field). Use this set for ALL duplicate checks. !individual mx_search per file.
+Build set from `all_docs`: `existing_keys: set of (doc_type, normalized title)` (lowercase; mx_search rows have no slug field). Use this set for ALL duplicate checks. !individual mx_search per file.
 
 ## Cleanup hard fail-safe
 

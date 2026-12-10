@@ -55,7 +55,7 @@ Per-check details (trigger, what is checked, severity, persistence target) →
 | P11 | CLAUDE.md Duplicate Check      | WARNING          |
 | P12 | AI-Steno Format Check          | WARNING          |
 | P13 | Skill Evolution Metrics        | WARNING/INFO     |
-| P14 | AI-Batch Status                | WARNING/INFO     |
+| P14 | AI-Batch Status                | INFO             |
 | P15 | Backlog Hygiene (read-only)    | WARNING/INFO     |
 
 ERROR vs WARNING is binding: ERROR = invariant violation (must fix); WARNING
@@ -101,7 +101,7 @@ Deduplication: mx_search(project, query='mxHealth: findings <slug>', tag='mxheal
 ⚡ Tags param contract (Phase 3b + Phase 4): `Read ~/.claude/skills/_shared/mcp-tags-array.md.`
 
 **Skill Evolution:** For each finding (ERROR+WARNING): `mx_skill_manage(action='record_finding', skill='mxHealth', rule_id='<pN-lowercase>' (e.g. p1-metadata, p3-crossref, p4-status), project='<slug>', severity='<error|warning>', title='<finding summary>', details='<document + finding>')`
-- context_hash='<check>:<document-slug>' for dedup across runs
+- context_hash='<check>:<doc_id>' for dedup across runs
 - ∅MCP→skip (already captured in bugreport)
 - ⚡ **Record the verdict too.** Read `~/.claude/skills/_shared/skill-verdicts.md` (SSoT). Recording a finding without ever recording the user's call leaves it `pending` forever, and `precision` for that rule stays `0/0` — the server renders that as `0.0`, indistinguishable from "always wrong". Fixed→`confirmed` | user declines→`dismissed` | user says the check misread→`false_positive` | user never ruled→`pending` (report it, !dismiss it). Forked run → record pending only; report ends with `uids: …` line for the caller.
 
@@ -113,10 +113,10 @@ List P9 doc_ids (`doc_id | doc_type | title | token_estimate`) → caller decide
 - !report header !inventory table !summary block
 - !prompts, !interactive steps
 - Bugreport only on ERROR (WARNING→skip in loop), dedup by stable title (!run-varying numbers/counts/dates in title)
-- ⚡ Phase 3b WARNING notes are NOT created in loop runs (only ERROR bugreports). WARNING findings are STILL recorded via `mx_skill_manage record_finding` (no notes) so their context_hash enters the known-hash set and they are not reprinted each iteration.
+- ⚡ Phase 3b WARNING notes are NOT created in loop runs (only ERROR bugreports). WARNING findings are STILL recorded via `mx_skill_manage record_finding` (no notes) so their finding_uid enters the known-uid set and they are not reprinted each iteration.
 - ∅findings→single line: `mxHealth OK — 0 problems`
 
-⚡ **Delta semantics:** forked run = no memory of prior iterations → read step first: `mx_skill_findings_list(skill='mxHealth', project=<slug>, limit=200)` (single call, ALL statuses — pending+confirmed+dismissed+false_positive; !page param; 200 rows back→mark run `truncated`) → collect known `context_hash` set. Each iteration fires P1-P15 fresh; finding is "new" if its `context_hash` (`<check>:<document-slug>`) is NOT in that set. Matching hash → suppress output line.
+⚡ **Delta semantics:** forked run = no memory of prior iterations → read step first: `mx_skill_findings_list(skill='mxHealth', project=<slug>, limit=200)` (single call, ALL statuses — pending+confirmed+dismissed+false_positive; !page param; 200 rows back→mark run `truncated`) → collect known `finding_uid` set (response has no `context_hash`; uid = `mxHealth:<rule_id>:<context_hash>`). Each iteration fires P1-P15 fresh; finding is "new" if its uid (`mxHealth:<rule_id>:<check>:<doc_id>`) is NOT in that set. Matching uid → suppress output line.
 ⚡ **INFO findings in loop mode:** suppress entirely from output (Phase 4 persists only ERROR+WARNING, so INFOs would re-print every iteration).
 
 ## Rules

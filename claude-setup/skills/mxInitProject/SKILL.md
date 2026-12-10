@@ -66,7 +66,7 @@ Enables multi-team scenarios: different projects can use different mxLore server
 **If custom URL:**
 1. Validate URL (case-insensitive): must start with `https://` (or `http://` for localhost only) and end with `/mcp`. Lowercase the scheme/suffix before comparing; treat `HTTPS://...`, `https://...`, `Https://...` as equivalent.
 2. Request API key: ?user: "API key for this server? (starts with mxk_)"
-3. **Create proxy INI** at `.claude/mxMCPProxy.ini` in the project directory using the template at the absolute path `~/.claude/skills/mxInitProject/assets/project-mcp-ini.md`. Substitute `<URL without /mcp suffix>` and `<API-KEY>`. Fallback if asset is unreadable: write the minimal skeleton `[Server]\nBaseUrl=<URL>\nApiKey=<KEY>\nMcpEndpoint=/mcp\n\n[Agent]\nPolling=1\nPollInterval=15\n`.
+3. **Create proxy INI** at `.claude/mxMCPProxy.ini` in the project directory using the template at the absolute path `~/.claude/skills/mxInitProject/assets/project-mcp-ini.md`. Substitute `<FULL URL incl. /mcp>` and `<API-KEY>`. Fallback if asset is unreadable: write the minimal skeleton `[Server]\nUrl=<FULL URL incl. /mcp>\nApiKey=<KEY>\n\n[Agent]\nPolling=1\nPollInterval=15\n` (both proxies read only `[Server] Url` + `ApiKey`; `BaseUrl`/`McpEndpoint` are ignored).
 4. **Proxy EXE:** Link global `~/.claude/mxMCPProxy.exe` or note the path.
 5. **Create/update `.mcp.json`** in the project directory using the template at `~/.claude/skills/mxInitProject/assets/project-mcp-json.md`. Substitute the absolute proxy + INI paths. ⚡ If `.mcp.json` already exists: only add/replace the `mxai-knowledge` key, keep the rest. Fallback if asset is unreadable: write a minimal `{ "mcpServers": { "mxai-knowledge": { "command": "<exe>", "args": ["<ini>"] } } }`.
 6. **Test:** Call `mx_ping()` — must reach the project-specific server.
@@ -104,7 +104,7 @@ For MCP projects, workflows are stored in the DB.
 2. Call `mx_briefing(project='<slug>')`
 3. If "Project not found":
    - **STOP — MUST ask the user!** Question: "Project name for `<slug>`? (e.g. 'My Project — Short description')"
-   - **Wait for response.** Only THEN call `mx_init_project(slug='<slug>', project_name='<response>')`. ⚡ The `slug` parameter is REQUIRED — the server raises `EMxValidation('Parameter "slug" is required')` at `mx.Tool.Write.Meta.pas:46-47` if omitted. The server param name is literally `slug` (NOT `project_slug`).
+   - **Wait for response.** Only THEN call `mx_init_project(slug='<slug>', project_name='<response>')`. ⚡ The `slug` parameter is REQUIRED — the server raises `EMxValidation('Parameter "slug" is required')` in `mx.Tool.Write.Meta.pas` (mx_init_project handler) if omitted. The server param name is literally `slug` (NOT `project_slug`).
    - **NEVER** use the slug or a self-invented name as the project name!
 4. Add slug to CLAUDE.md if not already present
 

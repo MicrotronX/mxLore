@@ -17,13 +17,13 @@ clamp + verify before write rather than rely on truncation.
 
 The `slug=` param does NOT exist on `mx_create_doc` and is silently ignored.
 Slugs are generated server-side from the title via `GenerateSlug(Title)` at
-`mx.Tool.Write.pas:541-542`. Server handles dedup via `ClampSlug` + retry-with-
-suffix at `mx.Tool.Write.pas:588-599`.
+`mx.Tool.Write.pas` (mx_create_doc handler). Server handles dedup via `ClampSlug` + retry-with-
+suffix in the same handler.
 
-## mx_add_relation param names (Bug-context, mx.Tool.Write.Meta.pas:365-366)
+## mx_add_relation param names (Bug-context, mx.Tool.Write.Meta.pas mx_add_relation handler)
 
 Param names are literally `source_doc_id` / `target_doc_id` — NOT
-`source` / `target`. Confirmed against the unit at the cited lines.
+`source` / `target`. Confirmed against the unit.
 
 ## Reasoning-leak Position-0 marker
 

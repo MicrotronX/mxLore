@@ -12,7 +12,7 @@ mx_create_doc(project, doc_type='session_note', title='Session Notes YYYY-MM-DD[
 **Template (all sections required — omit only if truly ∅, do NOT paraphrase absence). ⚡ Resume-Quality is the DEFAULT, not a mode: EVERY save (incl. `--loop`, incl. doc-only sessions) MUST produce a note from which a fresh `/clear` context is fully reconstructable in ONE read. The three ⚡ALWAYS sections below are never omitted — empty → literal `keine`, never dropped:**
 - `## Quickstart after /clear` — ⚡ALWAYS (∅→`keine`, never omit). FIRST section. 1-sentence situation ("where we are") + `mx_briefing(project=<slug>)` hint + the single most-actionable NEXT action (file/function/task). A save you cannot resume from in one read is worthless.
 - `## Blocked on me` — ⚡ALWAYS (∅→`keine`, never omit). Directly below Quickstart. Open items that wait on the user's decision/action (1 line each, id + what is needed).
-- `## What was done` — numbered per work stream
+- `## What was done` — numbered per work stream (⚡ also list every `events_log` event with `synced=false` here; Step 4b flips them `synced=true` once this note exists)
 - `## Changed files` — git-status / file-touch list verbatim
 - `## Commits` — `<hash> — <subject>` + explicit push status (`pushed` / `NOT pushed`)
 - `## Docs created this session` — enumerate ALL doc_ids created this session (notes, lessons, references, ADRs, plans, specs, bugreports, feature_requests). Format: `<type>#<id> — <title>`. Source: `mx_create_doc` tool-call returns from THIS session, NOT prose-guessed. Purpose: a fresh `/clear` session reads this block + `mx_detail` each ID to fully reconstruct the work.

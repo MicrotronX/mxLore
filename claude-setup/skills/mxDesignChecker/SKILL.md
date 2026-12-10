@@ -30,7 +30,7 @@ This skill fires on:
 - Programmatic invocation from other skills (mxSpec after draft, mxDecision after ADR accept, mxOrchestrate workflow step, pre-commit review)
 
 ### Delphi Senior Mindset (MANDATORY for Delphi)
-- Compiler awareness: Anonymous Methods→Heap-Frames, var-Param+Closure-Capture divergence(Rule 19 delphi.md), RTTI side-effects
+- Compiler awareness: Anonymous Methods→Heap-Frames, var-Param+Closure-Capture divergence(delphi.md > Anonymous Methods / Closures: var-Params cannot be captured), RTTI side-effects
 - Fix abstraction>discard. !inline-everything as solution
 - Ownership/Lifecycle: Who creates/frees/references? DataSnap-Proxy=new instance on var-Param
 - Delphi-idiomatic: TComponent-Ownership, Notification, Property-Setter, Message-Handling

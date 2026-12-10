@@ -6,9 +6,9 @@
 
 ## Pre-conditions
 
-- Step 4a in-memory finalize completed (`state_deltas=0`, `last_save=now`).
-- ⚡ **Step 4a "Push unsynced" MUST have run before 4b.** Step 4a flushes `synced=false` events to the active session_note via `mx_update_doc append_content` and flips `synced=true` in memory. By the time 4b.2 runs, the events_log SHOULD contain only `synced=true` events plus any newly-emitted-this-session `synced=false`. If 4a was skipped or failed, 4b.2 will see a backlog (handled per its escalation rule below — never silently dropped).
-- Single-writer assumption: state.json is owned exclusively by the current /mxSave invocation. Concurrent writers (mxOrchestrate auto-invoke from another tool-call) accept overwrite-loss per existing 4a "concurrent state_deltas race" note.
+- Step 4a in-memory finalize completed (`state_deltas` baseline per Step 4a Finalize; `last_save` is stamped only in 4b, not yet).
+- ⚡ **Step 5 "fold unsynced events" MUST have run before 4b.** Step 5 writes `synced=false` events into this save's session note body and 4b flips `synced=true` after it returns. By the time 4b.2 runs, the events_log SHOULD contain only `synced=true` events plus any newly-emitted-this-session `synced=false`. If Step 5 was skipped or failed, 4b.2 will see a backlog (handled per its escalation rule below — never silently dropped).
+- Single-writer assumption: state.json is owned exclusively by the current /mxSave invocation. Concurrent writers (mxOrchestrate auto-invoke from another tool-call) are handled by the mandatory Read-Modify-Write re-read before the write (see state-write-semantics.md); do not accept blind overwrite.
 
 ## 4b.1 — adhoc_tasks two-pass pruning
 
@@ -95,9 +95,9 @@ state.events_log = synced_true_kept ++ synced_false
 
 Rationale: `synced=true` events are mirrored in MCP session_notes — local copy is redundant, FIFO drop safe. `synced=false` events are LOCAL-ONLY (not yet pushed) — dropping them = data loss; they get retried by the next 4a push.
 
-⚡ **Recovery path for stale backlog:** if `synced=false` events accumulate across many /mxSave runs (e.g. age > 7 days, 4a chronically failing), file a `feature_request` titled `synced=false Backlog Recovery` to bundle the backlog into a single MCP doc (e.g. `doc_type='backlog-recovery'`) then flip the local copies to `synced=true`. Out of scope for this pruning algorithm — pruning never drops, only retains.
+⚡ **Recovery path for stale backlog:** if `synced=false` events accumulate across many /mxSave runs (e.g. age > 7 days, Step 5 chronically failing), file a `feature_request` titled `synced=false Backlog Recovery` to bundle the backlog into a single MCP doc (recommended `doc_type='feature_request'`) then flip the local copies to `synced=true`. Out of scope for this pruning algorithm — pruning never drops, only retains.
 
-## 4b.3 — schema bump + `last_pruned` stamp (commit-style FINAL Edit)
+## 4b.3 — schema bump + `last_pruned` stamp (part of the single Step 4b state write — in-memory mutation applied in that one write, no separate Edit)
 
 Run ONLY after 4b.1 (Pass 1+2) AND 4b.2 both completed without exception.
 

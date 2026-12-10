@@ -35,11 +35,11 @@ Slug from command argument. ∅arg→?user.
 
 ### 1) Check existence
 
-⚡ `mx_search(project, doc_type='plan', query='<slug>', status='active', include_content=false, limit=5)` — **MUST pass `status='active'`** or an archived plan with the same slug will hijack the Update path and mutate historical records.
+⚡ `mx_search(project, doc_type='plan', query='<Title>', status='active', include_content=false, limit=5)` AND the same call with `status='draft'` (the server takes ONE exact status value; rows carry no status field, so the two calls are how you know it). **Never omit the status filter**: an archived plan with the same title would hijack the Update path and mutate historical records; a draft duplicate is still a duplicate. ⚡ Guard runs BEFORE the create in step 2; query is the title (a slug string is no full-text title hit).
 
-For each result, verify the slug field matches the normalized input EXACTLY (mx_search uses full-text, so `foo` can match `foo-v2`). Only an exact-slug active hit goes to Update (step 3) with that doc_id; ∅exact match → New (step 2).
+mx_search rows carry NO slug field (only id, project, doc_type, title, summary_l1/l2, relevance_score, token_estimate, days_since_content_change). For each result compare `title` (minus the `PLAN: ` prefix, case-insensitive) EXACTLY against the requested title (mx_search uses full-text, so `foo` can match `foo v2`). An exact-title hit in EITHER call (active or draft = plan still in progress) goes to Update (step 3) with that doc_id; ∅exact hit in both → New (step 2).
 
-⚡ **TOCTOU guard:** after step 2 creates a new plan, re-query once with the same filter. If >1 active plan with this exact slug now exists, a parallel run raced us — warn user and keep the oldest, delete the new one (or ask which to keep).
+⚡ **TOCTOU guard:** after step 2 creates a new plan, re-query once with BOTH statuses (active AND draft: mx_create_doc has no status here, so the new doc is a draft). If >1 plan with this exact title now exists across both calls (the create response returns `doc_id`+`slug`; the server de-dupes slugs with a suffix, so compare titles), a parallel run raced us — keep the oldest, archive the newer duplicate via `mx_update_doc(doc_id, status='archived')` and tell the user; never delete.
 
 ### 2) New plan
 
@@ -56,7 +56,7 @@ Template → `~/.claude/skills/mxPlan/assets/plan-template.md` (8 sections: Goal
 **Related handling (iterate, do not stop at first):**
 1. Parse the Related section for ALL referenced specs + decisions (multiple common)
 2. For each referenced item → `mx_search(project, doc_type='spec,decision', query='<title>', status='active', limit=3)` to resolve target_id
-3. For each resolved target → `mx_add_relation(source_doc_id=<new plan doc_id>, target_doc_id=<target doc_id>, relation_type='references')` — ⚡ **source_doc_id is ALWAYS the new plan**, target_doc_id is the referenced spec/decision. Never reverse. The server dedupes duplicate edges, so no pre-check required. ⚡ Param names are literally `source_doc_id`/`target_doc_id` (NOT `source`/`target`) — confirmed at `mx.Tool.Write.Meta.pas:365-366`.
+3. For each resolved target → `mx_add_relation(source_doc_id=<new plan doc_id>, target_doc_id=<target doc_id>, relation_type='references')` — ⚡ **source_doc_id is ALWAYS the new plan**, target_doc_id is the referenced spec/decision. Never reverse. The server dedupes duplicate edges, so no pre-check required. ⚡ Param names are literally `source_doc_id`/`target_doc_id` (NOT `source`/`target`) — confirmed in `mx.Tool.Write.Meta.pas` (mx_add_relation handler).
 4. Loop until all Related items processed.
 5. ⚡ **Source FR/BR → `implements`:** every `FR#`/`BR#`/`todo#` in the argument or `## Related` → link per `~/.claude/skills/_shared/backlog-hygiene.md` "Plan/Spec -> FR/BR link" (Link rule). Also on the Update path when an FR is newly named as co-implemented. Without this edge the FR never closes.
 

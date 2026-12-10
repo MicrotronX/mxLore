@@ -1,6 +1,6 @@
-# Resume Enrichment — Mode 5 Step 6 (the context-note enrichment rule)
+# Resume Enrichment — Mode 5 Step 5 (the context-note enrichment rule)
 
-Detailed rules behind the 6-line summary in `SKILL.md` Mode 5 Step 6.
+Detailed rules behind the 6-line summary in `SKILL.md` Mode 5 Step 5.
 
 ## Origin
 
@@ -41,7 +41,7 @@ reintroduces the stack-pop search-skip defect.
 
 ## Empty-stack path (stack = [])
 
-`--resume` without active stack still loads the open-items list, BUT Step 6
+`--resume` without active stack still loads the open-items list, BUT Step 5
 (Context-Note Enrichment) and the `events_log` resume-event are
 STACK-INDEPENDENT and STILL RUN.
 
@@ -71,7 +71,7 @@ audit grep over `events_log` for `type='resume'` entries without
 
 ## Unbacked-decision tag detection (decoupled detect-time vs render-time)
 
-Immediately after the primary_artifact `mx_detail` returns (within Step 6),
+Immediately after the primary_artifact `mx_detail` returns (within Step 5),
 inspect the returned tags array for `unbacked-decision`. If present, run a
 regex-scan over the body to count Decision-Markers using the canonical regex
 + fence-exclusion algorithm in `~/.claude/skills/_shared/decision-marker.md`.
@@ -86,7 +86,7 @@ unbacked_decision_warning = {
 }
 ```
 
-Rendering happens at Step 8:
+Rendering happens at Step 7:
 
 - `tag_present == true AND marker_count > 0` -> render at TOP of output
   (BEFORE bullet-summary, AFTER `Next step:` line):

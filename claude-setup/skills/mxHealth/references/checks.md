@@ -16,8 +16,7 @@ entirely from output).
 
 - **Trigger:** Always (every run).
 - **Source:** `mx_search` results from Phase 1.
-- **Checks:** `title` not empty, `summary_l1` present, `slug` unique per
-  `(project, doc_type)`.
+- **Checks:** `title` not empty, `summary_l1` present. (Slug uniqueness not computable from `mx_search` rows — no `slug` field; skip.)
 - **Severity:** `ERROR` for empty titles | `WARNING` for missing summaries.
 - **Persistence:** Phase 3b note + Phase 4 bugreport.
 
@@ -84,7 +83,7 @@ entirely from output).
 
 - **Trigger:** Always.
 - **Source:** Glob `docs/plans/PLAN-*.md`, `docs/specs/SPEC-*.md`,
-  `docs/decisions/ADR-*.md` -> extract slug -> `mx_search`.
+  `docs/decisions/ADR-*.md` -> extract title -> `mx_search` (rows carry no `slug`; match on title).
 - **Checks:**
   - Local file without DB doc -> `WARNING("Not migrated -> /mxMigrateToDb")`.
   - DB doc without local file -> `INFO` (normal).
@@ -208,13 +207,11 @@ entirely from output).
 - **Trigger:** Always.
 - **Source:** `mx_ai_batch_pending()`.
 - **Checks:**
-  - Errors > 0 in last boot -> `WARNING("AI-Batch {job_type}: {c} errors
-    since {last_run}")`.
-  - No entries AND batch feature active -> `INFO("AI-Batch active but never
-    run")`.
-  - Error or empty response -> skip (feature not active).
-- **Severity:** `WARNING` (errors) | `INFO` (empty).
-- **Persistence:** Phase 3b note + Phase 4 bugreport for `WARNING` only.
+  - Response is one global `{items:[{doc_id,project,title,doc_type,content_preview,type}]}` array: `type='summary'` (server LIMIT 50) + `type='tagging'` (LIMIT 30). No error counts/job_type/last_run (skip).
+  - Count `type=='summary'` only; N>=50 -> `INFO("AI-Batch backlog: at least 50 docs without summary")`, else report N. Report `type=='tagging'` count separately ("N docs without tags", cap 30).
+  - Error or empty response -> skip.
+- **Severity:** `INFO`.
+- **Persistence:** none.
 
 ## P15: Backlog Hygiene (DB, read-only)
 

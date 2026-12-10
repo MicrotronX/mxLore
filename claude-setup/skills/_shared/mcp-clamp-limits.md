@@ -11,12 +11,14 @@ Clamp before write rather than relying on server truncation.
 | title           | 255       | mx_create_doc, mx_update_doc           |
 | slug            | 100       | server-derived from title              |
 | change_reason   | 500       | mx_update_doc                          |
-| summary_l1      | 255       | mx_create_doc, mx_update_doc           |
-| summary_l2      | 500       | mx_create_doc, mx_update_doc           |
-| tag             | 64        | mx_add_tags, mx_remove_tags            |
+| summary_l1      | 500       | mx_create_doc, mx_update_doc           |
+| summary_l2      | none (TEXT) | not clamped; keep focused            |
+| tag             | 50        | mx_add_tags (rejects); mx_create_doc: clamp locally, behaviour >50 is DB-mode dependent (INSERT IGNORE, no length check) |
 
-Values past the limit are silently truncated server-side — no error is
-raised. Callers MUST clamp + verify locally.
+Title/summary/etc. past the limit are silently cut to MaxLen-3 plus `...`
+(ClampVarchar, mx.Tool.Write.pas) — no error. Tags over 50 chars are NOT
+truncated: `mx_add_tags` raises `Tag too long (max 50 chars)`. Callers MUST clamp
+locally.
 
 ## Notes
 

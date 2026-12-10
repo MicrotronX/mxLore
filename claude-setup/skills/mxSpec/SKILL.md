@@ -52,9 +52,11 @@ When input lists `supersedes:` / `consolidates:` / `merges:` (case-insensitive):
 
 ### 1) Check existence
 
-⚡ `mx_search(project, doc_type='spec', query='<slug>', status='active', include_content=false, limit=5)` — **MUST pass `status='active'`** or an archived spec with the same slug will hijack the Update path and mutate historical records.
+⚡ `mx_search(project, doc_type='spec', query='<Title>', status='active', include_content=false, limit=5)` AND the same call with `status='draft'` (the server takes ONE exact status value; rows carry no status field, so the two calls are how you know it). **Never omit the status filter**: an archived spec with the same title would hijack the Update path and mutate historical records; a draft duplicate is still a duplicate. ⚡ Guard runs BEFORE the create in step 2; query is the title (a slug string is no full-text title hit).
 
-For each result, verify the slug field matches the normalized input EXACTLY (mx_search uses full-text, so `foo` can match `foo-v2`). Only an exact-slug active hit goes to Update (step 3) with that doc_id; ∅exact match → New (step 2).
+mx_search rows carry NO slug field (only id, project, doc_type, title, summary_l1/l2, relevance_score, token_estimate, days_since_content_change). For each result compare `title` (minus any `SPEC: ` prefix, case-insensitive) EXACTLY against the requested title (mx_search uses full-text, so `foo` can match `foo v2`). An exact-title hit in EITHER call (active or draft = spec still in progress) goes to Update (step 3) with that doc_id; ∅exact hit in both → New (step 2).
+
+⚡ **TOCTOU guard:** after step 2 creates a new spec, re-query once with BOTH statuses (active AND draft: mx_create_doc has no status here, so the new doc is a draft). If >1 spec with this exact title (prefix stripped) now exists across both calls, a parallel run raced us — keep the oldest, archive the newer duplicate via `mx_update_doc(doc_id, status='archived')` and tell the user; never delete.
 
 ### 2) New Spec
 

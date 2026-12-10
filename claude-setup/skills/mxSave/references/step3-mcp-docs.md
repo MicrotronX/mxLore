@@ -1,7 +1,7 @@
 <!-- mxSave reference, moved verbatim from SKILL.md 2026-09-24 -->
 ### 3) Update MCP Docs (MCP only)
 **Clean orphaned workflows (ADR-0006):**
-`mx_search(project, doc_type='workflow_log', query='active')`→collect IDs→`mx_batch_detail(doc_ids=[...])`→check each WF:
+`mx_search(project, doc_type='workflow_log', query='active')`→collect IDs→`mx_batch_detail(doc_ids=[...])` (server caps at 10 ids: iterate in chunks of 10)→check each WF:
 - WF title references feature marked done in CLAUDE.md/status.md→archive
 - Collect all WFs to archive→`mx_batch_update(items='[{"doc_id":X,"status":"archived","change_reason":"auto-cleanup by mxSave"}, ...]')` — one call instead of N
 - ⚡ Only close clearly completed WFs. Doubt→leave open.
@@ -42,7 +42,7 @@ Check WFs whose title starts with "Ad-hoc:":
 
 **Archive completed Plans/Specs/Decisions:**
 - Define `ARCHIVE_SWEEP_LIMIT = 50` once at the top of Step 3 (sync this constant if you change the limit anywhere). Raised from 20 on 2026-08-28: a live run hit 19 active plan/spec/decision docs, one short of truncation. The truncation warning below does fire at `==`, so this is a threshold correction, not a silent-gap fix — deliberately no pagination.
-- `mx_search(project, doc_type='plan,spec,decision', status='active', limit=ARCHIVE_SWEEP_LIMIT)`→collect IDs→`mx_batch_detail(doc_ids=[...])`→check each doc:
+- `mx_search(project, doc_type='plan,spec,decision', status='active', limit=ARCHIVE_SWEEP_LIMIT)`→collect IDs→`mx_batch_detail(doc_ids=[...])` (server caps at 10 ids: iterate in chunks of 10)→check each doc:
 - ⚡ If result count == ARCHIVE_SWEEP_LIMIT → warn: "Archive sweep truncated at <ARCHIVE_SWEEP_LIMIT> — re-run /mxSave or paginate manually if more active items exist." This is an auto-cleanup correctness guard, not a token-savings concern.
 - **Plan:** All tasks `- [x]` (no `- [ ]`)→archive
 - **Spec:** All ACs `- [x]` AND no open questions AND no `(dropped)` AC→archive (a dropped AC needs the user's confirmation → leave open + line `spec#<id>: dropped AC - close via /mxSpec`)

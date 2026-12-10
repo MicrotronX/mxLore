@@ -4,7 +4,7 @@ State file: `.claude/orchestrate-state.json`. Owned by mxOrchestrate.
 
 ## Single-writer assumption (cross-skill invariant)
 
-state.json is single-writer per /mxSave or /mxOrchestrate invocation. Concurrent writers (e.g. /mxSave running while /mxOrchestrate auto-invoke fires from another tool-call) accept overwrite-loss per Step 4 "concurrent state_deltas race" note in mxSave SKILL.md. Stronger mitigation (file-lock, Read-Modify-Write pre-Write) is documented as a deferred hardening — current sessions trust the rarity of true concurrent writes in interactive flows.
+state.json has one logical writer per /mxSave or /mxOrchestrate invocation, but writes can overlap (e.g. /mxSave while an auto-invoke fires from another tool-call). ⚡ Rule: Read-Modify-Write before EVERY state.json write — re-read immediately before the write, change only own keys, preserve concurrent increments (e.g. `state_deltas` added on disk since the snapshot). Hooks follow the same rule (re-read, merge own keys, write temp file + rename). Detail → `~/.claude/skills/mxSave/references/state-write-semantics.md`.
 
 ## Schema v3 (additive over v2 — the MCP-first step-update spec + token-efficiency-pass-v1)
 
@@ -18,6 +18,8 @@ state.json is single-writer per /mxSave or /mxOrchestrate invocation. Concurrent
   "state_deltas": "<int>",
   "last_save_deltas": "<int>",
   "last_save": "<ISO|null>",
+  "last_save_summary": "<string|null>",
+  "last_save_session_note_doc_id": "<int|null>",
   "last_pruned": "<ISO|null>",
   "last_reconciliation": "<ISO|null>",
   "events_log": [{"ts","type","wf","detail","synced"}]
@@ -71,6 +73,8 @@ offset and rewrites, because a genuinely skewed clock is indistinguishable from 
 The hook-only file `.claude/orchestrate-hook-seen.json` (written by `orchestrate-status.js`, never by a skill) keeps `no_workflow_sessions`: a map `session_id -> timestamp`, pruned to the 10 newest, marking which sessions already got the full NO_WORKFLOW directive. The older single key `no_workflow_session` is still read as a fallback.
 | `last_schema_repair` | ISO 8601 OR absent | absent | SessionStart hook | When the hook last normalized fields. ⚡ Deliberately NOT `last_reconciliation`: JS hooks cannot reach MCP, so they must not stamp a field that asserts an MCP reconciliation happened. |
 | `subagent_ran_since_save` | bool OR absent | absent | SubagentStop hook (`orchestrate-subagent-flag.js`) sets, mxSave Step 4a deletes | Boolean, NOT a counter — the hook cannot know whether the subagent wrote to MCP (Explore agents only read). Consumers (mxSave Final Block, mxOrchestrate Mode 5/6) treat `true` like `deltas >= 1` and verify the real magnitude via `mx_session_delta`. Clear: only mxSave removes it (Step 4a, Re-stamp mode). |
+| `last_save_summary` | string OR absent | absent | mxSave Step 4b | Max 200 chars; read by `orchestrate-status.js` for the status summary line. |
+| `last_save_session_note_doc_id` | int OR null | `null` | mxSave Step 4b | Session-note doc of the last save; read by `orchestrate-reconcile.js` (handoff note match) and Mode 5 enrichment (empty stack). |
 | `last_save_session_id` | int OR absent | absent | mxSave Step 4b | Session that wrote `last_save_session_note_doc_id`. Re-stamp routing compares it with `session_id`; absent → full save. |
 
 ### Migration
@@ -81,8 +85,8 @@ Skills running with v2-aware-only code IGNORE the new fields. mxSave Step 4b.3 s
 
 - Pre-reset snapshot of the `state_deltas` value captured directly before the reset in mxSave Step 4
 - Default `0` if the field is missing (legacy state files are backward-compatible)
-- **Single Source of Truth:** only mxSave Step 4 writes this field
-- Consumers: mxSave Final Block (multi-stage threshold logic), PostCompact hook (re-brief last-save line). **Note (corrected):** mxOrchestrate Mode 5/6/Auto-Invoke output emits a deltas-band line based on the LIVE counter `state_deltas` (deltas since last save reset), NOT on the pre-reset snapshot `last_save_deltas`. `last_save_deltas` is informational-only outside mxSave; mxOrchestrate never writes either field per the single-writer rule (SSoT).
+- **Writers:** only mxSave — Step 4 AND the mxSave re-stamp mode (`last_save_deltas += state_deltas`)
+- Consumers: mxSave Final Block (multi-stage threshold logic), `orchestrate-reconcile.js` at SessionStart (re-brief last-save line; PostCompact is not installed). **Note (corrected):** mxOrchestrate Mode 5/6/Auto-Invoke output emits a deltas-band line based on the LIVE counter `state_deltas` (deltas since last save reset), NOT on the pre-reset snapshot `last_save_deltas`. `last_save_deltas` is informational-only outside mxSave; mxOrchestrate increments `state_deltas` (step-done etc.) but never writes `last_save_deltas` (single-writer rule, SSoT).
 
 ## Stack rules
 
