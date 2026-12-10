@@ -56,7 +56,7 @@ When input lists `supersedes:` / `consolidates:` / `merges:` (case-insensitive):
 
 mx_search rows carry NO slug field (only id, project, doc_type, title, summary_l1/l2, relevance_score, token_estimate, days_since_content_change). For each result compare `title` (minus any `SPEC: ` prefix, case-insensitive) EXACTLY against the requested title (mx_search uses full-text, so `foo` can match `foo v2`). An exact-title hit in EITHER call (active or draft = spec still in progress) goes to Update (step 3) with that doc_id; ∅exact hit in both → New (step 2).
 
-⚡ **TOCTOU guard:** after step 2 creates a new spec, re-query once with BOTH statuses (active AND draft: mx_create_doc has no status here, so the new doc is a draft). If >1 spec with this exact title (prefix stripped) now exists across both calls, a parallel run raced us — keep the oldest, archive the newer duplicate via `mx_update_doc(doc_id, status='archived')` and tell the user; never delete.
+⚡ **TOCTOU guard:** after step 2 creates a new spec, re-query once with BOTH statuses (active AND draft: the new doc is active, an older duplicate may be either). If >1 spec with this exact title (prefix stripped) now exists across both calls, a parallel run raced us — keep the oldest, archive the newer duplicate via `mx_update_doc(doc_id, status='archived')` and tell the user; never delete.
 
 ### 2) New Spec
 
@@ -64,7 +64,7 @@ Template → `~/.claude/skills/mxSpec/assets/spec-template.md` (9 sections: Over
 
 ⚡ **Title clamp:** server ClampTitle=255. Keep titles short.
 
-**MCP:** `mx_create_doc(project, doc_type='spec', title='SPEC: <Title>', content)` — ⚡ Slug is auto-generated server-side from the title; the `slug=` param does not exist on `mx_create_doc` and is silently ignored. Server handles dedup via ClampSlug + retry-with-suffix (see `references/bug-history.md`).
+**MCP:** `mx_create_doc(project, doc_type='spec', title='SPEC: <Title>', content, status='active')` — ⚡ `status='active'` is mandatory: the server default is `draft`, and every consumer (mxOrchestrate open items, mxSave box close-out, backlog re-audit) lists `status='active'` only, so a draft spec is invisible to them; `draft` is reserved for a spec the user explicitly parks as unfinished. — ⚡ Slug is auto-generated server-side from the title; the `slug=` param does not exist on `mx_create_doc` and is silently ignored. Server handles dedup via ClampSlug + retry-with-suffix (see `references/bug-history.md`).
 
 **Related handling (iterate, do not stop at first):**
 1. Parse the Related section for ALL referenced ADRs + plans. Canonical bracket form: `[ADR-NNNN]`, `[PLAN-slug]`. Reject ambiguous formats like `ADR#12` — warn and skip.

@@ -39,7 +39,7 @@ Slug from command argument. ∅arg→?user.
 
 mx_search rows carry NO slug field (only id, project, doc_type, title, summary_l1/l2, relevance_score, token_estimate, days_since_content_change). For each result compare `title` (minus the `PLAN: ` prefix, case-insensitive) EXACTLY against the requested title (mx_search uses full-text, so `foo` can match `foo v2`). An exact-title hit in EITHER call (active or draft = plan still in progress) goes to Update (step 3) with that doc_id; ∅exact hit in both → New (step 2).
 
-⚡ **TOCTOU guard:** after step 2 creates a new plan, re-query once with BOTH statuses (active AND draft: mx_create_doc has no status here, so the new doc is a draft). If >1 plan with this exact title now exists across both calls (the create response returns `doc_id`+`slug`; the server de-dupes slugs with a suffix, so compare titles), a parallel run raced us — keep the oldest, archive the newer duplicate via `mx_update_doc(doc_id, status='archived')` and tell the user; never delete.
+⚡ **TOCTOU guard:** after step 2 creates a new plan, re-query once with BOTH statuses (active AND draft: the new doc is active, an older duplicate may be either). If >1 plan with this exact title now exists across both calls (the create response returns `doc_id`+`slug`; the server de-dupes slugs with a suffix, so compare titles), a parallel run raced us — keep the oldest, archive the newer duplicate via `mx_update_doc(doc_id, status='archived')` and tell the user; never delete.
 
 ### 2) New plan
 
@@ -51,7 +51,7 @@ Template → `~/.claude/skills/mxPlan/assets/plan-template.md` (8 sections: Goal
 
 ⚡ **Inherited-Decisions scan — operates on the assembled body, BEFORE the mx_create_doc call:** if the body's `## Related` section references any spec, scan that spec chain (level-0 specs + 1 hop into their own Related) for inline Decision-Markers and inject an `## Inherited Decisions` section right after `## Related`. ≥1 marker → render; 0 markers → no section. Full algorithm → `~/.claude/skills/mxPlan/references/inherited-decisions.md` (lazy-load; fail-soft — any read/MCP error skips the scan, plan still created normally with a one-line note). Reuses the spec resolution done for **Related handling** below — no extra `mx_search`.
 
-**MCP:** `mx_create_doc(project, doc_type='plan', title='PLAN: <Title>', content)` (body — incl. any `## Inherited Decisions` section from the scan above — assembled in this subagent from the template; !echo to parent — see Tokens rule).
+**MCP:** `mx_create_doc(project, doc_type='plan', title='PLAN: <Title>', content, status='active')` — ⚡ `status='active'` is mandatory: the server default is `draft`, and every consumer (mxOrchestrate open items, mxSave box close-out, backlog re-audit) lists `status='active'` only, so a draft plan is invisible to them. `draft` is reserved for a plan the user explicitly parks as unfinished. (body — incl. any `## Inherited Decisions` section from the scan above — assembled in this subagent from the template; !echo to parent — see Tokens rule).
 
 **Related handling (iterate, do not stop at first):**
 1. Parse the Related section for ALL referenced specs + decisions (multiple common)
