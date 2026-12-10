@@ -194,7 +194,11 @@ try {
   const cwd = nativePath(input.cwd || process.cwd());
   cwdChanged = /(^|[\s;&|(])(cd|pushd|set-location|sl)\s/i.test(cmd);
 
-  // candidate tokens from three views (see header): raw, unquoted, substitution-masked
+  // candidate tokens from three views (see header): raw, unquoted, substitution-masked.
+  // Known false positive, kept on purpose: a quoted or backslash-escaped `*` (e.g. a grep regex
+  // `'\*\*x'`) is read as a glob. It cannot be relaxed per token: the quoted string may be
+  // interpreter code (`python -c "glob('*')"`, `node -e "globSync('.e\*')"`) or a `find -name`
+  // pattern that the called program expands itself. Workaround: grep -F, or the Edit/Read tools.
   const split = c => c.split(/[\s"'`<>|;&()=]+/).filter(Boolean);
   const unquoted = cmd.replace(/\\(?=[^\s\\/])/g, '').replace(/["']/g, '');
   const masked = cmd.replace(/\$\([^()]*\)|`[^`]*`/g, '$SUB');
