@@ -8,17 +8,19 @@
 const fs = require('fs');
 const path = require('path');
 
-const STATE_FILE = path.join(process.cwd(), '.claude', 'orchestrate-state.json');
-const MARK_FILE = path.join(process.cwd(), '.claude', 'orchestrate-precompact-block.json');
-const RETRY_WINDOW_MS = 2 * 60 * 1000;
-
 function readPayload() {
   try { return JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch (e) { return {}; }
 }
+const PAYLOAD = readPayload();
+// Project root: the hook may run after the model changed into a subdirectory.
+const ROOT = process.env.CLAUDE_PROJECT_DIR || PAYLOAD.cwd || process.cwd();
+const STATE_FILE = path.join(ROOT, '.claude', 'orchestrate-state.json');
+const MARK_FILE = path.join(ROOT, '.claude', 'orchestrate-precompact-block.json');
+const RETRY_WINDOW_MS = 2 * 60 * 1000;
 
 try {
   // settings.json registers matcher "manual" with --manual; payload.trigger (documented) covers a registration without the flag.
-  const manual = process.argv.includes('--manual') || readPayload().trigger === 'manual';
+  const manual = process.argv.includes('--manual') || PAYLOAD.trigger === 'manual';
   if (!manual || !fs.existsSync(STATE_FILE)) process.exit(0);
   const state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
 
@@ -31,7 +33,11 @@ try {
   try { lastBlock = JSON.parse(fs.readFileSync(MARK_FILE, 'utf8')).ts || 0; } catch (e) { /* none */ }
   if (Date.now() - lastBlock <= RETRY_WINDOW_MS) process.exit(0);
 
-  try { fs.writeFileSync(MARK_FILE, JSON.stringify({ ts: Date.now() }) + '\n', 'utf8'); } catch (e) { /* ignore */ }
+  try {
+    const tmp = MARK_FILE + '.' + process.pid + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ ts: Date.now() }) + '\n', 'utf8');
+    fs.renameSync(tmp, MARK_FILE);
+  } catch (e) { /* ignore */ }
   const why = `${deltas} deltas since save` + (subagent ? ', subagent ran since save' : '');
   console.log(JSON.stringify({
     decision: 'block',

@@ -40,13 +40,22 @@ function loadJson(filePath) {
   try {
     if (!fs.existsSync(filePath)) return {};
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch { return {}; }
+  } catch {
+    // Writers are atomic (temp + rename): an unparsable file is outside damage, and
+    // the next save repairs it.
+    return {};
+  }
 }
 
+// Temp file + rename: readers never see a half-written file.
 function saveJson(filePath, data) {
+  const tmp = `${filePath}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(filePath, JSON.stringify(data));
-  } catch { /* best-effort */ }
+    fs.writeFileSync(tmp, JSON.stringify(data));
+    fs.renameSync(tmp, filePath);
+  } catch {
+    try { fs.unlinkSync(tmp); } catch { /* best-effort */ }
+  }
 }
 
 // Hook payload arrives as JSON on STDIN (tool arguments under tool_input); the

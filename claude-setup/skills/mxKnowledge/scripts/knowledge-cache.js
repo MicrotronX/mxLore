@@ -22,12 +22,23 @@ const os = require('os');
 
 const CACHE = path.join(os.homedir(), '.claude', 'knowledge-paths.json');
 
+// Returns { prefix, path }: prefix is the lowercased, slash-normalised match string read by
+// the hook; path keeps the original case for on-disk checks (verify).
 function normalisePrefix(p) {
-  let s = String(p).replace(/\\/g, '/').toLowerCase().trim();
-  // A directory prefix must end in "/" or it would also match a sibling file
-  // whose name merely starts with the directory name.
-  if (!/\.[a-z0-9]{1,8}$/.test(s) && !s.endsWith('/')) s += '/';
-  return s;
+  const orig = String(p).trim();
+  const fwd = orig.replace(/\\/g, '/');
+  let s = fwd.toLowerCase();
+  // A directory prefix must end in "/" or it would also match a sibling whose name
+  // merely starts with the directory name.
+  let isDir;
+  try {
+    isDir = fs.statSync(orig).isDirectory(); // the disk decides when the path exists
+  } catch {
+    // Not on this machine: an explicit trailing separator wins, else guess from the extension.
+    isDir = /[\\/]$/.test(orig) || !/\.[a-z0-9]{1,8}$/.test(s);
+  }
+  if (isDir && !s.endsWith('/')) s += '/';
+  return { prefix: s, path: fwd };
 }
 
 function load() {
@@ -77,17 +88,18 @@ const cmd = process.argv[2];
 if (cmd === 'set') {
   const docId = parseInt(argVal('--doc-id'), 10);
   const title = argVal('--title') || '';
-  const prefixes = argVals('--prefix').map(normalisePrefix).filter(Boolean);
+  const prefixes = argVals('--prefix').map(normalisePrefix).filter(n => n.prefix);
   if (!docId || prefixes.length === 0) {
     console.error('usage: set --doc-id <id> --title <t> --prefix <path> [--prefix <path> ...]');
     process.exit(1);
   }
   const data = load();
   data.entries = data.entries.filter(e => e.doc_id !== docId); // replace, never duplicate
-  prefixes.forEach(p => data.entries.push({ prefix: p, doc_id: docId, title }));
+  // "path" (original case) is additive: older readers only use prefix, doc_id, title.
+  prefixes.forEach(n => data.entries.push({ prefix: n.prefix, path: n.path, doc_id: docId, title }));
   save(data);
   console.log(`[knowledge-cache] doc ${docId}: ${prefixes.length} prefix(es) written, ${data.entries.length} total.`);
-  prefixes.forEach(p => console.log(`  ${p}`));
+  prefixes.forEach(n => console.log(`  ${n.prefix}`));
 
 } else if (cmd === 'remove') {
   const docId = parseInt(argVal('--doc-id'), 10);
@@ -114,7 +126,8 @@ if (cmd === 'set') {
   const data = load();
   let missing = 0;
   data.entries.forEach(e => {
-    const exists = fs.existsSync(e.prefix);
+    // Original-case path when stored; older entries only have the lowercased prefix.
+    const exists = fs.existsSync(e.path || e.prefix);
     if (!exists) { missing++; console.log(`  MISSING ON THIS MACHINE: ${e.prefix} (#${e.doc_id})`); }
   });
   console.log(`[knowledge-cache] ${data.entries.length} entr(ies), ${missing} not present locally.`);

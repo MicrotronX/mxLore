@@ -7,18 +7,27 @@
 const fs = require('fs');
 const path = require('path');
 
-const STATE_FILE = path.join(process.cwd(), '.claude', 'orchestrate-state.json');
-
-// Hook payload (stdin JSON): prompt + session_id. Empty/invalid → {}.
+// Hook payload (stdin JSON, read once): prompt + session_id + cwd. Empty/invalid → {}.
 function readPayload() {
   try { return JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch (e) { return {}; }
+}
+const PAYLOAD = readPayload();
+// Project root: the hook may run after the model changed into a subdirectory.
+const ROOT = process.env.CLAUDE_PROJECT_DIR || PAYLOAD.cwd || process.cwd();
+const STATE_FILE = path.join(ROOT, '.claude', 'orchestrate-state.json');
+
+// Atomic write: temp file + rename, so readers never see a partial file.
+function atomicWrite(file, text) {
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, text, 'utf8');
+  try { fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { /* ignore */ } throw e; }
 }
 
 // Resume/continue intent in DE/EN. Explicit words only — avoids firing on "weiter unten".
 const RESUME_RE = /^\s*(weiter|continue|fortsetzen|weitermachen)\s*[.!]?\s*$|\b(resume|pick up where|where were we|wo waren wir|mach(en)? (wir )?weiter|keep going)\b/i;
 
 try {
-  const payload = readPayload();
+  const payload = PAYLOAD;
   const prompt = String(payload.prompt || '');
   // Harness-injected prompts (task notifications, agent hand-backs) are not user intent.
   const injected = /<task-notification>|\[SYSTEM NOTIFICATION|<agent-message|<command-name>/i.test(prompt);
@@ -29,7 +38,10 @@ try {
   const state = JSON.parse(raw);
   // Only while the context is still empty (flag cleared by the skill) — a later
   // question that merely contains "resume" is not a second resume.
-  if (!injected && state.context_cleared_at && RESUME_RE.test(prompt) && !/^\s*\/mxOrchestrate/i.test(prompt)) {
+  // The flag lives in the per-project file; only the session that wrote it has an
+  // empty context. Key absent = written by an older hook: keep the old behaviour.
+  const flagHere = !state.context_cleared_session || state.context_cleared_session === payload.session_id;
+  if (!injected && state.context_cleared_at && flagHere && RESUME_RE.test(prompt) && !/^\s*\/mxOrchestrate/i.test(prompt)) {
     console.log('[mxOrchestrate] ⚡ RESUME intent — invoke the mxOrchestrate SKILL (args "resume") FIRST, before any other tool; answer the rest of the prompt afterwards.');
   }
 
@@ -56,15 +68,25 @@ try {
     }
     // Full directive once per Claude session (sidecar file, never the state file \u2014
     // mxOrchestrate/mxSave own that). Later prompts get a 1-line reminder.
-    const seenFile = path.join(process.cwd(), '.claude', 'orchestrate-hook-seen.json');
+    const seenFile = path.join(ROOT, '.claude', 'orchestrate-hook-seen.json');
     let seen = {};
     try { seen = JSON.parse(fs.readFileSync(seenFile, 'utf8')); } catch (e) { /* first run */ }
     const sid = payload.session_id || '';
-    if (sid && seen.no_workflow_session === sid) {
+    // Map keyed by session id so parallel sessions do not evict each other (last 10 kept).
+    const known = (seen.no_workflow_sessions && typeof seen.no_workflow_sessions === 'object') ? seen.no_workflow_sessions : {};
+    if (sid && (known[sid] || seen.no_workflow_session === sid)) {
       console.log('[mxOrchestrate] NO_WORKFLOW (substantive work \u2192 /mxOrchestrate start ad-hoc first)');
     } else {
       console.log('[mxOrchestrate] \u26a1 NO_WORKFLOW \u2014 If this prompt is substantive work (code/fix/feature/refactor), you MUST run: /mxOrchestrate start ad-hoc "<summary>". For questions/chat/save: ignore.');
-      try { fs.writeFileSync(seenFile, JSON.stringify({ no_workflow_session: sid }) + '\n', 'utf8'); } catch (e) { /* ignore */ }
+      try {
+        // Re-read right before writing so a parallel session's entry is kept.
+        let cur = {};
+        try { cur = JSON.parse(fs.readFileSync(seenFile, 'utf8')); } catch (e) { /* none */ }
+        const map = (cur.no_workflow_sessions && typeof cur.no_workflow_sessions === 'object') ? cur.no_workflow_sessions : {};
+        if (sid) map[sid] = Date.now();
+        const kept = Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 10);
+        atomicWrite(seenFile, JSON.stringify({ no_workflow_sessions: Object.fromEntries(kept) }) + '\n');
+      } catch (e) { /* ignore */ }
     }
     process.exit(0);
   }

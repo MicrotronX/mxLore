@@ -11,16 +11,24 @@
 const fs = require('fs');
 const path = require('path');
 
-const STATE_FILE = path.join(process.cwd(), '.claude', 'orchestrate-state.json');
+// Atomic write: temp file + rename, so readers never see a truncated file.
+function atomicWrite(file, text) {
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, text, 'utf8');
+  try { fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { /* ignore */ } throw e; }
+}
 
 try {
-  if (!fs.existsSync(STATE_FILE)) process.exit(0);
   let input = '';
   try { input = fs.readFileSync(0, 'utf8'); } catch (e) { /* no stdin */ }
   // Only real Agent-tool subagents carry a non-empty agent_type; compaction fires SubagentStop with agent_type "" (UNDOCUMENTED, observed live — recheck after Claude Code updates).
   let payload = {};
   try { payload = JSON.parse(input || '{}'); } catch (e) { /* keep {} */ }
   if (!payload.agent_id || !payload.agent_type) process.exit(0);
+  // Project root: the hook may run after the model changed into a subdirectory.
+  const ROOT = process.env.CLAUDE_PROJECT_DIR || payload.cwd || process.cwd();
+  const STATE_FILE = path.join(ROOT, '.claude', 'orchestrate-state.json');
+  if (!fs.existsSync(STATE_FILE)) process.exit(0);
 
   const raw = fs.readFileSync(STATE_FILE, 'utf8');
   let state;
@@ -33,8 +41,13 @@ try {
 
   if (state.subagent_ran_since_save === true) process.exit(0); // idempotent, no write
 
-  state.subagent_ran_since_save = true;
-  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2) + '\n', 'utf8');
+  // Re-read right before writing and set only our own key, so changes other
+  // writers made since the first read are kept; temp file + rename is atomic.
+  let fresh;
+  try { fresh = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch (e) { process.exit(0); }
+  if (fresh.subagent_ran_since_save === true) process.exit(0);
+  fresh.subagent_ran_since_save = true;
+  atomicWrite(STATE_FILE, JSON.stringify(fresh, null, 2) + '\n');
 } catch (e) {
   // Silent fail
   process.exit(0);

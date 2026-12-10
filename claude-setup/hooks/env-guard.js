@@ -114,31 +114,33 @@ function expandHome(t) {
   return t.replace(/^\$HOME(?=[\\/])/, os.homedir()).replace(/^\$\{HOME\}(?=[\\/])/, os.homedir());
 }
 
-// Glob token: does it match a guarded file in its directory? Unreadable directory -> closed.
+// Glob token: could it match a guarded file? Known directory -> its real entries decide.
+// Unknown directory (after a `cd`, a glob/variable in the directory part, or unreadable)
+// -> decided by the name part alone: `*.sh` cannot match a guarded name, `.e*` or `*` can.
+// Code text that merely contains glob characters (`a[:50]`, `/* comment */`) has a name
+// part that matches no guarded name, so it passes.
 function globHitsGuarded(tok, cwd) {
   const norm = expandHome(tok).replace(/\\/g, '/');
   const cut = norm.lastIndexOf('/') + 1;
   const base = norm.slice(cut);
   const dirPart = norm.slice(0, cut);
-  if (/[*?\[$]/.test(dirPart)) return true;       // glob/variable in the directory -> closed
+  if (!base) return false;                         // `*/`, `src/*/`: no file name part
   const re = globToRegex(base);
-  // After a `cd` the directory is unknown: deny only if the glob could match a guarded name
-  // at all (`*.sh` cannot, `.e*` can). Local patterns: a glob without a literal extension
-  // (`*`, `*.*`) stays closed; otherwise its literal form (`*.key` -> `x.key`) is tested.
-  if (cwdChanged && !path.isAbsolute(dirPart || '.')) {
+  const couldMatch = () => {
     const samples = ['.env', 'a.env', '.env.local', '.env.production'];
     if (samples.some(n => re.test(n) && (base.startsWith('.') || !n.startsWith('.')))) return true;
-    if (LOCAL_PATTERNS.length === 0) return false;
-    if (!/\.[A-Za-z0-9]+$/.test(base)) return true;
+    // local patterns: test the glob's literal form (`*.key` -> `x.key`)
     const literal = base.replace(/\[[^\]]*\]|[*?]/g, 'x');
     return LOCAL_PATTERNS.some(p => p.test(literal));
-  }
+  };
+  if (/[*?\[$]/.test(dirPart)) return couldMatch();
+  if (cwdChanged && !path.isAbsolute(dirPart || '.')) return couldMatch();
   try {
     const d = nativePath(dirPart);
     const dir = d ? (path.isAbsolute(d) ? d : path.join(cwd, d)) : cwd;
     return fs.readdirSync(dir).some(n => re.test(n) && isGuardedName(n) &&
       (base.startsWith('.') || !n.startsWith('.')));
-  } catch { return true; }
+  } catch { return couldMatch(); }
 }
 
 function isEnvToken(tok, cwd) {

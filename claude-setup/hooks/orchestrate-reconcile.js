@@ -15,10 +15,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const STATE_FILE = path.join(process.cwd(), '.claude', 'orchestrate-state.json');
-
-// Hook payload arrives as JSON on stdin. Never block: a missing or unreadable
-// payload degrades to "no source", which falls back to the age heuristic.
+// Hook payload arrives as JSON on stdin (read once). Never block: a missing or
+// unreadable payload degrades to "no source", which falls back to the age heuristic.
 function readHookPayload() {
   try {
     if (process.stdin.isTTY) return {};
@@ -28,11 +26,23 @@ function readHookPayload() {
     return {};
   }
 }
+const PAYLOAD = readHookPayload();
+// Project root: the hook may run after the model changed into a subdirectory.
+const ROOT = process.env.CLAUDE_PROJECT_DIR || PAYLOAD.cwd || process.cwd();
+const STATE_FILE = path.join(ROOT, '.claude', 'orchestrate-state.json');
+
+// Atomic write: temp file in the same directory + rename, so a concurrent reader
+// never sees a truncated file.
+function atomicWrite(file, text) {
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, text, 'utf8');
+  try { fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { /* ignore */ } throw e; }
+}
 
 // Returns the handoff body, or null when the file is missing, oversized, malformed
 // or does not belong to the current state. First line carries the pointer:
 //   <!-- resume-handoff note_id=123 last_save=2026-01-01T00:00Z -->
-const HANDOFF_FILE = path.join(process.cwd(), '.claude', 'resume-handoff.md');
+const HANDOFF_FILE = path.join(ROOT, '.claude', 'resume-handoff.md');
 const HANDOFF_MAX_BYTES = 2048;
 function readHandoff(state) {
   try {
@@ -67,6 +77,7 @@ try {
     process.exit(0);
   }
 
+  const original = JSON.parse(raw); // snapshot: detects which top-level keys this hook changes
   let changed = false;
 
   // --- Schema v1 → v2 migration ---
@@ -153,12 +164,15 @@ try {
   // mxOrchestrate Init clears the field once it has actually run mx_session_start.
   // An unrecognized source must not be silently treated as context-present:
   // warn so the age-heuristic fallback is a conscious degradation, not a blind spot.
-  const source = readHookPayload().source || '';
+  const source = PAYLOAD.source || '';
   const contextGone = source === 'startup' || source === 'clear' || source === 'compact';
   const contextKept = source === 'resume' || source === 'fork';
   if (contextGone) {
     state.context_cleared_at = new Date().toISOString();
     state.context_cleared_source = source;
+    // Session that set the flag: lets the status hook ignore it in other sessions.
+    if (PAYLOAD.session_id) state.context_cleared_session = PAYLOAD.session_id;
+    else delete state.context_cleared_session;
   } else if (source && !contextKept) {
     console.log(
       `[mxOrchestrate] WARNING: unknown SessionStart source '${source}' — ` +
@@ -170,7 +184,15 @@ try {
   // --- Write back if anything changed ---
   if (changed) state.last_schema_repair = new Date().toISOString();
   if (changed || contextGone) {
-    fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2) + '\n', 'utf8');
+    // Re-read right before writing and apply ONLY the top-level keys this hook
+    // changed, so edits by other writers since our first read are not overwritten.
+    const fresh = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    const keys = new Set([...Object.keys(state), ...Object.keys(original)]);
+    for (const k of keys) {
+      if (JSON.stringify(state[k]) === JSON.stringify(original[k])) continue;
+      if (state[k] === undefined) delete fresh[k]; else fresh[k] = state[k];
+    }
+    atomicWrite(STATE_FILE, JSON.stringify(fresh, null, 2) + '\n');
   }
   if (changed) {
     console.log('[Orchestrate] State file migrated/repaired (v1 fields upgraded; schema_version bump to current is done by mxSave).');

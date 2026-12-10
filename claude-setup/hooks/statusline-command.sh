@@ -94,13 +94,24 @@ fi
 
 # --- Section 5: active workflow ---
 # Reads .claude/orchestrate-state.json in the project root (same dir as
-# CLAUDE.md located in Section 1). Shows workflow_stack[0].title truncated
+# CLAUDE.md located in Section 1). Shows workflow_stack[0].name truncated
 # to 50 chars + `(+N parked)` when parked WFs > 0. Hidden on empty stack.
 workflow_section=""
 if [ -n "$claude_md" ]; then
   state_file="$(dirname "$claude_md")/.claude/orchestrate-state.json"
-  if [ -f "$state_file" ]; then
-    workflow_section=$(python -c "
+  # Prefer python3 (macOS and some Linux ship no bare `python`); skip silently if neither exists.
+  # Each candidate is probed, because a Windows Store stub can exist on PATH yet not run.
+  # Probe only when there is a state file to read: the statusline renders often and
+  # each probe starts a process.
+  py_bin=""
+  [ -f "$state_file" ] && for _py in python3 python; do
+    if command -v "$_py" >/dev/null 2>&1 && "$_py" -c "" >/dev/null 2>&1; then
+      py_bin="$_py"
+      break
+    fi
+  done
+  if [ -f "$state_file" ] && [ -n "$py_bin" ]; then
+    workflow_section=$("$py_bin" -c "
 import json, sys
 try:
     with open(sys.argv[1], 'r', encoding='utf-8') as f:
@@ -108,7 +119,8 @@ try:
     stack = s.get('workflow_stack', [])
     if not stack:
         sys.exit(0)
-    title = (stack[0].get('title') or '').strip()
+    # canonical key is 'name' (mxOrchestrate state schema); 'title' only in old state files
+    title = (stack[0].get('name') or stack[0].get('title') or '').strip()
     if not title:
         sys.exit(0)
     if len(title) > 50:

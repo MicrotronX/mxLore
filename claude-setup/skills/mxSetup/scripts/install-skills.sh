@@ -24,12 +24,13 @@ if [ -z "${MXLORE_INSTALL_RELOCATED:-}" ]; then
 fi
 # (the EXIT trap below removes the copy together with the download tmp files)
 
-# REPO_REF: default "main" (HEAD). Override with REPO_REF=v2.4.0 to pin a release tag.
+# REPO_REF: default "main" (HEAD). Override with REPO_REF=<branch> or REPO_REF=<tag>
+# (e.g. v2.4.0) to pin; branch is tried first, then tag.
 # TODO(release-tagging): once mxLore-skills cuts release tags, change default
 # REPO_REF to the latest tag so new installs get a pinned, verified snapshot
 # instead of mutable main HEAD.
 REPO_REF="${REPO_REF:-main}"
-REPO_URL="${REPO_URL:-https://github.com/MicrotronX/mxLore-skills/archive/refs/heads/${REPO_REF}.zip}"
+REPO_BASE="https://github.com/MicrotronX/mxLore-skills/archive"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
 CLAUDE_MD_STAGE="${CLAUDE_MD_STAGE:-/tmp/mxLore-skills-CLAUDE.md}"
 
@@ -52,7 +53,14 @@ trap 'rm -rf "$TMP_DIR" "$TMP_ZIP" 2>/dev/null || true; rm -f "${MXLORE_INSTALL_
 # HTTPS proto-pin (--proto =https --proto-redir =https) blocks any accidental
 # http:// fallback or redirect — GitHub archive URLs are always HTTPS, so a
 # non-HTTPS hop indicates MITM or misconfiguration and MUST abort.
-curl -fL --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 --connect-timeout 10 -o "$TMP_ZIP" "$REPO_URL"
+# REPO_URL (full override) is used as-is; otherwise try refs/heads/<ref>, then refs/tags/<ref>.
+_curl_zip() { curl -fL --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 --connect-timeout 10 -o "$TMP_ZIP" "$1"; }
+if [ -n "${REPO_URL:-}" ]; then
+  _curl_zip "$REPO_URL"
+else
+  REPO_URL="$REPO_BASE/refs/heads/${REPO_REF}.zip"
+  _curl_zip "$REPO_URL" || { REPO_URL="$REPO_BASE/refs/tags/${REPO_REF}.zip"; _curl_zip "$REPO_URL"; }
+fi
 unzip -o "$TMP_ZIP" -d "$TMP_DIR" >/dev/null
 
 # zip-slip hardening: reject any extracted entry that could escape TMP_DIR
@@ -67,12 +75,22 @@ if find "$TMP_DIR" -name '..*' -type d 2>/dev/null | grep -q .; then
   exit 3
 fi
 
-SRC="$TMP_DIR/mxLore-skills-${REPO_REF}"
+# GitHub's top-level folder name differs from the ref (tags lose a leading "v",
+# "/" becomes "-"), so detect it: the zip must hold exactly one top-level dir.
+_tops=("$TMP_DIR"/*/)
+if [ ${#_tops[@]} -ne 1 ] || [ ! -d "${_tops[0]}" ]; then
+  echo "ERROR: expected exactly one top-level directory in the zip, found ${#_tops[@]}" >&2
+  exit 2
+fi
+SRC="${_tops[0]%/}"
+unset _tops
 
 # Retired hooks: files this bundle shipped once and has since withdrawn.
-# Deleted from $CLAUDE_HOME/hooks/ on every install/update, regardless of CLEAN.
-# Registration removal (settings.json) is Claude Code's job in /mxSetup Phase 5b-Retired
-# — this script only owns files on disk, same split as the rest of hooks/.
+# This script only REPORTS them. File deletion and settings.json registration
+# removal happen together in /mxSetup Phase 5b-Retired, AFTER the proxy step
+# (Phase 3): a proxy older than 1.0.9 still writes the agent_inbox buffer that
+# agent_inbox_check.sh reads, so deleting the file here would leave it unread
+# and the still-registered hook pointing at a missing file.
 RETIRED_HOOKS=(
   "agent_inbox_check.sh"  # retired 2026-09-07, replaced by mxMCPProxy >= 1.0.9 session-inbox delivery
   "orchestrate-step-check.js"  # retired 2026-10-07, Stop-hook stdout never reaches the model
@@ -175,12 +193,11 @@ echo "Bundle manifest written: ${#mx_dirs[@]} skill(s)."
 [ -d "$SRC/reference" ] || { echo "ERROR: $SRC/reference not found in extracted bundle — repo restructure?" >&2; exit 2; }
 ( cd "$SRC/reference" && cp -r . "$CLAUDE_HOME/reference/" )
 
-# Delete retired hook files (see RETIRED_HOOKS above). Named-file removal only —
-# never a glob — so this can never touch a private hook of similar shape.
+# Report retired hook files still on disk (see RETIRED_HOOKS above); never delete
+# them here. Named files only, never a glob.
 for _rh in "${RETIRED_HOOKS[@]}"; do
   if [ -f "$CLAUDE_HOME/hooks/$_rh" ]; then
-    rm -f "$CLAUDE_HOME/hooks/$_rh"
-    echo "Removed retired hook file: $CLAUDE_HOME/hooks/$_rh (settings.json registration removal is Phase 5b-Retired's job)"
+    echo "NOTE: retired hook file still present: $CLAUDE_HOME/hooks/$_rh (Phase 5b-Retired removes file + settings.json registration after the proxy step)"
   fi
 done
 unset _rh

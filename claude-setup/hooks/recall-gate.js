@@ -44,13 +44,23 @@ function loadCooldown() {
       if (typeof v === 'number' && now - v <= COOLDOWN_MAX_AGE_MS) fresh[k] = v;
     }
     return fresh;
-  } catch { return {}; }
+  } catch {
+    // Every writer uses temp file + rename, so a reader never sees a torn file. An
+    // unparsable file is damage from outside (or a pre-atomic leftover): the next save
+    // repairs it instead of leaving the cooldown dead until it ages out.
+    return {};
+  }
 }
 
+// Temp file + rename: readers never see a half-written file.
 function saveCooldown(cache) {
+  const tmp = `${COOLDOWN_FILE}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(COOLDOWN_FILE, JSON.stringify(cache));
-  } catch { /* best-effort */ }
+    fs.writeFileSync(tmp, JSON.stringify(cache));
+    fs.renameSync(tmp, COOLDOWN_FILE);
+  } catch {
+    try { fs.unlinkSync(tmp); } catch { /* best-effort */ }
+  }
 }
 
 // Hook payload arrives as JSON on STDIN ({session_id, tool_name, tool_input,
@@ -169,8 +179,12 @@ If it is a pure preference/decision question with nothing to look up, ask again 
     } catch { process.exit(0); }
     if (!Array.isArray(entries) || entries.length === 0) process.exit(0);
 
-    const kPath = filePath.replace(/\\/g, '/').toLowerCase();
-    const hit = entries.find(e => e && e.prefix && kPath.startsWith(e.prefix));
+    let kRaw = filePath;
+    if (!path.isAbsolute(kRaw) && parsed.cwd) kRaw = path.resolve(parsed.cwd, kRaw);
+    const kPath = kRaw.replace(/\\/g, '/').toLowerCase();
+    // A directory prefix ends in "/", the tool path usually does not: compare both forms.
+    const kPathDir = kPath.endsWith('/') ? kPath : kPath + '/';
+    const hit = entries.find(e => e && e.prefix && (kPath.startsWith(e.prefix) || kPathDir === e.prefix));
     if (!hit) process.exit(0);
 
     const kKey = cooldownKey(parsed, filePath, 'knowledge');
@@ -202,7 +216,10 @@ If it is a pure preference/decision question with nothing to look up, ask again 
   if (!isSourceFile) process.exit(0);
 
   // Read CLAUDE.md to get project slug
-  const claudeMd = path.join(process.cwd(), 'CLAUDE.md');
+  // Same root resolution as the orchestrate hooks: a `cd` in the session moves
+  // process.cwd(), but not the project the session belongs to.
+  const root = process.env.CLAUDE_PROJECT_DIR || parsed.cwd || process.cwd();
+  const claudeMd = path.join(root, 'CLAUDE.md');
   if (!fs.existsSync(claudeMd)) process.exit(0);
 
   const content = fs.readFileSync(claudeMd, 'utf8');
