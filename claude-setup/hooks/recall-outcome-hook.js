@@ -17,6 +17,25 @@ const COOLDOWN_FILE = path.join(os.tmpdir(), 'claude-recall-cooldown.json');
 // Outcome-tracking file — prevents duplicate outcome prompts per file
 const OUTCOME_FILE = path.join(os.tmpdir(), 'claude-recall-outcome.json');
 
+const ENTRY_MAX_AGE_MS = 8 * 60 * 60 * 1000;
+
+// Same key as cooldownKey() in recall-gate.js (session + full path + intent) — keep in step.
+function cooldownKey(parsed, filePath, intent) {
+  let p = path.resolve(filePath).replace(/\\/g, '/');
+  if (process.platform === 'win32') p = p.toLowerCase();
+  return `${(parsed && parsed.session_id) || 'nosession'}|${p}:${intent}`;
+}
+
+// Drops entries older than 8h; each entry expires on its own timestamp.
+function pruneEntries(data) {
+  const now = Date.now();
+  const fresh = {};
+  for (const [k, v] of Object.entries(data || {})) {
+    if (typeof v === 'number' && now - v <= ENTRY_MAX_AGE_MS) fresh[k] = v;
+  }
+  return fresh;
+}
+
 function loadJson(filePath) {
   try {
     if (!fs.existsSync(filePath)) return {};
@@ -66,8 +85,8 @@ try {
   // Check if there was a recent recall for this file (within outcome window)
   const cooldown = loadJson(COOLDOWN_FILE);
   const fileName = path.basename(filePath);
-  const cooldownKey = `${fileName}:implement`;
-  const recallTimestamp = cooldown[cooldownKey];
+  const rKey = cooldownKey(parsed, filePath, 'implement');
+  const recallTimestamp = cooldown[rKey];
 
   if (!recallTimestamp) process.exit(0);
 
@@ -77,12 +96,11 @@ try {
   if (elapsedMs > windowMs) process.exit(0);
 
   // Prevent duplicate outcome prompts for the same file in this session
-  const outcomes = loadJson(OUTCOME_FILE);
-  if (outcomes[cooldownKey]) process.exit(0);
+  const outcomes = pruneEntries(loadJson(OUTCOME_FILE));
+  if (outcomes[rKey]) process.exit(0);
 
   // Mark outcome as prompted
-  outcomes[cooldownKey] = Date.now();
-  outcomes._ts = Date.now();
+  outcomes[rKey] = Date.now();
   saveJson(OUTCOME_FILE, outcomes);
 
   // Prompt Claude to call mx_recall_outcome

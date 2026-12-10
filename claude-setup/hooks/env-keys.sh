@@ -40,6 +40,17 @@ while IFS= read -r line || [ -n "$line" ]; do
   v="${line#*=}"
   k="${k#"${k%%[![:space:]]*}"}"; k="${k%"${k##*[![:space:]]}"}"
   case "$k" in *[!A-Za-z0-9_.-]*|'') [ "$mode" = "--cmp" ] || echo "(unparsed key) len=${#v}"; continue;; esac
+  # A keyless secret line can pass the charset check: the last base64 line of a PEM body
+  # (`MIIE...xyz==`) splits into k=`MIIE...xyz`. The listing prints a name only when it has
+  # the shape of a real key: max 64 chars, starts with a letter or _, and is either all caps
+  # (`API_KEY`) or contains `_` or `.` (`db.port`). Everything else, camelCase and hex
+  # included, is listed as "(unparsed key)" with its length. --cmp still compares by name.
+  if [ "$mode" != "--cmp" ]; then
+    if ! [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_.]{0,63}$ ]] ||
+       { [[ "$k" =~ [a-z] ]] && ! [[ "$k" =~ [_.] ]]; }; then
+      echo "(unparsed key) len=${#v}"; continue
+    fi
+  fi
   case "$v" in
     \"*) q='"';; \'*) q="'";; *) q="";;
   esac

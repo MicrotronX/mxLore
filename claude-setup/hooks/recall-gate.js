@@ -5,7 +5,9 @@
 //   default        -> recall gate, fires before Edit/Write on source files.
 //   --knowledge    -> knowledge dossier hint, fires before Read/Grep on a path
 //                     covered by a dossier in the _knowledge project.
-// Cooldown: max 1 trigger per file:intent per session.
+// Cooldown: max 1 trigger per session + full path + intent (cooldownKey). Each entry
+// expires on its own timestamp after 8h; one shared file serves all sessions, so the
+// key must carry the session and the full path, never the base name alone.
 // Gate-Level interpretation: INFO/WARN/BLOCK.
 // Performance: ~120ms per invocation, measured 2026-08-31 (10 runs). Almost all of
 // it is the node process start itself — an empty `node -e ""` costs ~115ms on this
@@ -34,15 +36,19 @@ function loadCooldown() {
   try {
     if (!fs.existsSync(COOLDOWN_FILE)) return {};
     const data = JSON.parse(fs.readFileSync(COOLDOWN_FILE, 'utf8'));
-    // Expire stale cooldown data
-    if (data._ts && (Date.now() - data._ts > COOLDOWN_MAX_AGE_MS)) return {};
-    return data;
+    // Expire each entry on its own timestamp (a shared stamp kept every key alive
+    // as long as any session kept writing).
+    const now = Date.now();
+    const fresh = {};
+    for (const [k, v] of Object.entries(data || {})) {
+      if (typeof v === 'number' && now - v <= COOLDOWN_MAX_AGE_MS) fresh[k] = v;
+    }
+    return fresh;
   } catch { return {}; }
 }
 
 function saveCooldown(cache) {
   try {
-    cache._ts = Date.now();
     fs.writeFileSync(COOLDOWN_FILE, JSON.stringify(cache));
   } catch { /* best-effort */ }
 }
@@ -62,6 +68,15 @@ function emitContext(text) {
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: text }
   }));
+}
+
+// Session + full normalized path + intent. The base name alone collided across
+// projects (projA/src/index.ts suppressed projB/x/index.ts). recall-outcome-hook.js
+// builds the same key and must stay in step with this function.
+function cooldownKey(parsed, filePath, intent) {
+  let p = path.resolve(filePath).replace(/\\/g, '/');
+  if (process.platform === 'win32') p = p.toLowerCase();
+  return `${(parsed && parsed.session_id) || 'nosession'}|${p}:${intent}`;
 }
 
 function readHookInput() {
@@ -158,7 +173,7 @@ If it is a pure preference/decision question with nothing to look up, ask again 
     const hit = entries.find(e => e && e.prefix && kPath.startsWith(e.prefix));
     if (!hit) process.exit(0);
 
-    const kKey = `${path.basename(filePath)}:knowledge`;
+    const kKey = cooldownKey(parsed, filePath, 'knowledge');
     const kCache = loadCooldown();
     if (kCache[kKey]) process.exit(0);
     kCache[kKey] = Date.now();
@@ -198,16 +213,16 @@ If it is a pure preference/decision question with nothing to look up, ask again 
   const fileName = path.basename(filePath);
   const intent = 'implement';
 
-  // B3.1: Cooldown — max 1 recall per file:intent per session
-  const cooldownKey = `${fileName}:${intent}`;
+  // B3.1: Cooldown — max 1 recall per session + file + intent
+  const rKey = cooldownKey(parsed, filePath, intent);
   const cache = loadCooldown();
-  if (cache[cooldownKey]) {
+  if (cache[rKey]) {
     // Already recalled this file:intent — silent exit
     process.exit(0);
   }
 
   // Mark as recalled
-  cache[cooldownKey] = Date.now();
+  cache[rKey] = Date.now();
   saveCooldown(cache);
 
   // B3.2 + B3.3 + C1.1 + C1.2: Recall prompt with gate interpretation

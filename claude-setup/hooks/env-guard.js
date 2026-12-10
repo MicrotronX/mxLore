@@ -12,12 +12,68 @@
 // (env-keys.sh — prints key names + value lengths only) or a pure
 // file-management verb that never prints content.
 // Fail-closed on .env tokens, fail-open on malformed input (never break the shell).
+//
+// Detection runs on three views of the command, so quoting and substitution cannot hide
+// a name: the raw text, the text with quotes/backslash-escapes removed (`.en""v`), and the
+// text with every `$(...)`/backtick block replaced by a `$SUB` marker (`"$(pwd)"/.env`
+// becomes `$SUB/.env`, an unresolvable path). A glob token is matched against the real
+// directory entries. Any segment that carries a command substitution is never "safe".
+//
+// Local extension (never shipped, never overwritten by an update):
+//   ~/.claude/env-guard.local.json  {"patterns": ["\\.mykey$"], "tools": ["mytool.exe"]}
+// patterns = extra case-insensitive regexes on the basename, guarded like .env files;
+// tools = programs that may take such a file as an argument.
 
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
 const ENV_BASENAME = /^(?:\.env|[^\\/]+\.env|\.env\.[A-Za-z0-9_.-]+)$/i;
+const LOCAL_FILE = path.join(os.homedir(), '.claude', 'env-guard.local.json');
+let LOCAL_PATTERNS = [];
+let LOCAL_TOOLS = new Set();
+try {
+  if (fs.existsSync(LOCAL_FILE)) {
+    const cfg = JSON.parse(fs.readFileSync(LOCAL_FILE, 'utf8'));
+    // one bad pattern must not drop the others: compile each on its own
+    for (const x of (cfg.patterns || [])) {
+      try { LOCAL_PATTERNS.push(new RegExp(x, 'i')); }
+      catch { process.stderr.write(`env-guard: invalid pattern in ${LOCAL_FILE}: ${x}\n`); }
+    }
+    LOCAL_TOOLS = new Set((cfg.tools || []).map(x => String(x).toLowerCase()));
+  }
+} catch {
+  process.stderr.write(`env-guard: ${LOCAL_FILE} unreadable — only the built-in .env rules apply\n`);
+}
+
+function isGuardedName(base) {
+  // Windows ignores trailing dots/spaces and the `::$DATA` stream suffix.
+  const b = base.replace(/::?\$data$/i, '').replace(/[. ]+$/, '');
+  return ENV_BASENAME.test(b) || LOCAL_PATTERNS.some(re => re.test(b));
+}
+
+// Git-Bash hands `/c/Users/...` paths to a native Windows node: map them to `C:/Users/...`.
+// Without this, a posix-style payload cwd made every relative existsSync miss (fail-open).
+function nativePath(p) {
+  if (process.platform !== 'win32' || !/^\/[a-zA-Z](\/|$)/.test(p || '')) return p;
+  return p[1].toUpperCase() + ':' + (p.slice(2) || '/');
+}
+
+function globToRegex(g) {
+  let re = '';
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === '*') re += '[^/]*';
+    else if (c === '?') re += '[^/]';
+    else if (c === '[') {
+      const j = g.indexOf(']', i + 1);
+      if (j < 0) { re += '\\['; continue; }
+      re += '[' + g.slice(i + 1, j).replace(/^!/, '^') + ']';
+      i = j;
+    } else re += c.replace(/[.+^${}()|\\]/g, '\\$&');
+  }
+  return new RegExp('^' + re + '$', 'i');
+}
 const SAFE_VERBS = new Set([
   'ls', 'dir', 'rm', 'test', '[', '[[', 'stat', 'wc', 'cksum',
   'md5sum', 'sha1sum', 'sha256sum', 'touch', 'chmod', 'chown', 'icacls', 'mkdir', 'rmdir',
@@ -58,12 +114,41 @@ function expandHome(t) {
   return t.replace(/^\$HOME(?=[\\/])/, os.homedir()).replace(/^\$\{HOME\}(?=[\\/])/, os.homedir());
 }
 
+// Glob token: does it match a guarded file in its directory? Unreadable directory -> closed.
+function globHitsGuarded(tok, cwd) {
+  const norm = expandHome(tok).replace(/\\/g, '/');
+  const cut = norm.lastIndexOf('/') + 1;
+  const base = norm.slice(cut);
+  const dirPart = norm.slice(0, cut);
+  if (/[*?\[$]/.test(dirPart)) return true;       // glob/variable in the directory -> closed
+  const re = globToRegex(base);
+  // After a `cd` the directory is unknown: deny only if the glob could match a guarded name
+  // at all (`*.sh` cannot, `.e*` can). Local patterns: a glob without a literal extension
+  // (`*`, `*.*`) stays closed; otherwise its literal form (`*.key` -> `x.key`) is tested.
+  if (cwdChanged && !path.isAbsolute(dirPart || '.')) {
+    const samples = ['.env', 'a.env', '.env.local', '.env.production'];
+    if (samples.some(n => re.test(n) && (base.startsWith('.') || !n.startsWith('.')))) return true;
+    if (LOCAL_PATTERNS.length === 0) return false;
+    if (!/\.[A-Za-z0-9]+$/.test(base)) return true;
+    const literal = base.replace(/\[[^\]]*\]|[*?]/g, 'x');
+    return LOCAL_PATTERNS.some(p => p.test(literal));
+  }
+  try {
+    const d = nativePath(dirPart);
+    const dir = d ? (path.isAbsolute(d) ? d : path.join(cwd, d)) : cwd;
+    return fs.readdirSync(dir).some(n => re.test(n) && isGuardedName(n) &&
+      (base.startsWith('.') || !n.startsWith('.')));
+  } catch { return true; }
+}
+
 function isEnvToken(tok, cwd) {
   const base = path.basename(tok.replace(/\\/g, '/'));
-  if (!ENV_BASENAME.test(base)) return false;
-  if (/[*?\[]/.test(tok)) return true;            // glob → cannot verify → closed
+  if (/[*?\[]/.test(base)) return globHitsGuarded(tok, cwd);
+  if (!isGuardedName(base)) return false;
+  if (/[*?\[]/.test(tok)) return true;            // glob in the directory part -> closed
   if (/^[^:\\/]{2,}:/.test(tok)) return true;      // `HEAD:path`, `rev:path` → VCS object → closed
   let t = expandHome(tok);
+  if (process.platform === 'win32') t = t.replace(/[. ]+$/, '');  // Windows opens `.env.` as `.env`
   if (/\$/.test(t)) return true;                   // unresolved variable → closed
   if (process.platform === 'win32' && t.startsWith('/')) {
     const m = /^\/([a-zA-Z])(\/|$)/.exec(t);       // Git-Bash `/c/Users/...` → `C:/Users/...`
@@ -104,11 +189,14 @@ try {
   if (tool !== 'Bash' && tool !== 'PowerShell') process.exit(0);
   const cmd = (input.tool_input && input.tool_input.command) || '';
   if (!cmd) process.exit(0);
-  const cwd = input.cwd || process.cwd();
+  const cwd = nativePath(input.cwd || process.cwd());
   cwdChanged = /(^|[\s;&|(])(cd|pushd|set-location|sl)\s/i.test(cmd);
 
-  // candidate tokens: split on whitespace, quotes, separators, redirects, '='
-  const tokens = cmd.split(/[\s"'`<>|;&()=]+/).filter(Boolean);
+  // candidate tokens from three views (see header): raw, unquoted, substitution-masked
+  const split = c => c.split(/[\s"'`<>|;&()=]+/).filter(Boolean);
+  const unquoted = cmd.replace(/\\(?=[^\s\\/])/g, '').replace(/["']/g, '');
+  const masked = cmd.replace(/\$\([^()]*\)|`[^`]*`/g, '$SUB');
+  const tokens = [...new Set([...split(cmd), ...split(unquoted), ...split(masked)])];
   const hits = tokens.filter(t => isEnvToken(t, cwd));
   if (hits.length === 0) process.exit(0);
 
@@ -116,8 +204,15 @@ try {
   const unq = w => w.replace(/^["']|["']$/g, '');
   const isSafe = (seg) => {
     const v = verbOf(seg);
+    // command substitution can print anything — checked before every allowance, the helper included
+    if (/\$\(|`/.test(seg)) return false;
+    // never feed a guarded file via an input redirect
+    if (seg.split('<').slice(1).some(x => isEnvToken((x.trim().split(/\s+/)[0] || '').replace(/["']/g, ''), cwd))) return false;
     if (isHelper(v)) return true;
-    if (/<\s*\S*\.env/i.test(seg)) return false;          // never feed an .env via redirect
+    if (LOCAL_TOOLS.has(v.verb) || LOCAL_TOOLS.has(v.verb + '.exe')) return true;  // locally sanctioned tool
+    // options that read file NAMES from a file print those lines in their error messages
+    if (/(^|\s)(--files0-from|--files-from)(=|\s|$)/.test(seg)) return false;
+    if (v.verb === 'file' && /(^|\s)-[A-Za-z]*f/.test(seg)) return false;
     if (SAFE_VERBS.has(v.verb)) return true;
     // write-only: `echo 'KEY=' >> x.env` / `printf ... > x.env` — the .env appears ONLY as
     // output-redirect target (Write/Edit tools are blocked by the Read deny, so this is the
@@ -153,7 +248,7 @@ try {
   const offending = segs.find(seg => !isSafe(seg));
   if (!offending) process.exit(0);
 
-  deny(`env-guard: "${hits[0]}" is a .env file — values must never enter the context (chat/MCP/agent messages). ` +
+  deny(`env-guard: "${hits[0]}" is a guarded file (.env or a local env-guard pattern) — contents must never enter the context (chat/MCP/agent messages). ` +
        `Allowed: key names, empty/filled, value length, equal/unequal via ` +
        `bash ~/.claude/hooks/${HELPER} <file> [--cmp KEY_A KEY_B]. ` +
        `Blocked segment: "${offending.slice(0, 80)}"`);
