@@ -275,6 +275,7 @@ begin
 
   ARegistry
     .Add('mx_search', HandleSearch)
+    .AlwaysLoad
     .Desc('Full-text search across documents. Also replaces mx_list_notes (use doc_type+tag filter).')
     .Param('query', mptString, False, 'Search query (optional when using project/doc_type/tag/status/since filters; project alone lists everything in it)')
     .Param('scope', mptString, False, 'project or all (def all)')
@@ -291,6 +292,7 @@ begin
 
   ARegistry
     .Add('mx_detail', HandleDetail)
+    .AlwaysLoad
     .Desc('Full document content (L3) with tags and relations')
     .Param('doc_id', mptInteger, True, 'Document ID')
     .Param('max_content_tokens', mptInteger, False, 'Truncate content at N tokens (def 600, 0=unlimited)')
@@ -411,6 +413,7 @@ begin
   // ---- SESSION TOOLS ----
   ARegistry
     .Add('mx_session_start', HandleSessionStart)
+    .AlwaysLoad
     .Desc('Start session — returns briefing+workflows+notes in one call')
     .Param('project', mptString, True, 'Project slug')
     .Param('include_briefing', mptBoolean, False, 'Include doc_type_counts+recent+workflows (def true)')

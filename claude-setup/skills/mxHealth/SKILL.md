@@ -4,6 +4,8 @@ description: Use when the user says "/health", "/mxHealth", "health check", "che
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash
 context: fork
 agent: general-purpose
+model: sonnet
+effort: medium
 background: false
 ---
 

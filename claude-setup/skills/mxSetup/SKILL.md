@@ -3,7 +3,7 @@ name: mxSetup
 description: This skill should be used when a developer sets up mxLore on a new PC, runs a fresh Claude Code install, updates the global mx-rules block in ~/.claude/CLAUDE.md, refreshes skills/hooks from GitHub, or reinstalls the mxMCPProxy. Triggers "neuer PC", "fresh install", "onboard me", "/mxSetup", "update mx-rules", "mx-rules block veraltet", "reinstall proxy", "skills aktualisieren".
 user-invocable: true
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep
-argument-hint: "<api-key> | --update | --update-rules | --update-proxy | --with-superpowers"
+argument-hint: "<api-key> | --update | --update-rules | --update-proxy | --with-superpowers | --with-no-ai-coauthor"
 ---
 
 # /mxSetup — Developer Onboarding (~30 seconds)
@@ -142,7 +142,7 @@ The first three keep the Delphi IDE's revision backups (`Unit1.pas.~235~`, `__re
 
 On every `--update` run (and on a fresh install, where it is a no-op): for each entry in this list, remove any `settings.json` hook entry (in ANY event block — `SessionStart`, `UserPromptSubmit`, etc.) whose `command` references that file, then delete `~/.claude/hooks/<file>` if present (`install-skills.sh` only reports these files, it never deletes them, so file and registration go away together after the proxy step). Remove only that `{type, command, …}` object; if its group's `hooks` array is then empty, remove the group; if the event array is then empty, remove the event key. Never touch other entries.
 
-**5b. Hooks** — Check each hook block. If entry missing, add it. If present, do not duplicate.
+**5b. Hooks** — Check each hook block. If entry missing, add it. If present, do not duplicate. Skip rows marked opt-in in the table (they belong to their `--with-…` flag).
 ⚡ **Timeout unit = seconds.** Values come from `references/hooks-table.md` (30 for the two SessionStart hooks, 10 for the rest; PreCompact none). On `--update`, an existing entry of a hook this bundle ships whose `timeout` is >= 1000 (old millisecond values: 2000 = 33 min) → set it to the table value. Touch only the `timeout` field of bundle hooks, nothing else.
 
 ⚡ **Node.js check BEFORE hook installation:**
@@ -203,6 +203,8 @@ Next steps:
 
 Optional: /mxSetup --with-superpowers installs the superpowers bridge plugin
 (enhanced brainstorming / plan-execution rigour) — not required, mx*-skills run standalone.
+Optional: /mxSetup --with-no-ai-coauthor blocks AI co-author trailers in git/gh/svn
+commit, tag and PR text.
 ```
 
 ### Final verification checklist
@@ -239,6 +241,20 @@ claude plugin install superpowers@claude-plugins-official
 ```
 
 ⚡ **Opt-in only** — never installed by the default `/mxSetup`, `--update`, `--update-rules` or `--update-proxy` flows (no forced third-party dependency — gh#2). Marketplace `claude-plugins-official` is built into Claude Code; if absent, run `claude plugin marketplace add` first. Verify after install: `claude plugin list` shows `superpowers`.
+
+### `--with-no-ai-coauthor` (optional attribution guard)
+
+Registers the PreToolUse hook `no-ai-coauthor.js` (shipped in `hooks/` by `install-skills.sh`, inactive until registered). It denies `git commit|tag|notes|rebase|merge|filter-branch`, `gh pr|release|issue` and `svn commit` when the message, inline or via `-F`/`--file`/`--body-file`/`--notes-file`, carries a `Co-Authored-By`/`Signed-off-by` line naming Claude or Anthropic, `noreply@anthropic.com`, or the "Generated with Claude Code" footer. Reason: a rule in memory or CLAUDE.md alone does not stop the harness attribution instruction; a hook does.
+
+Add under `hooks.PreToolUse` to the group with matcher `Bash|PowerShell` (create the group if absent; skip if an entry with this `command` exists, but add a missing `onFailure`):
+```json
+{"type":"command","command":"node ~/.claude/hooks/no-ai-coauthor.js","timeout":10,"onFailure":"block"}
+```
+`onFailure: "block"` (Claude Code >= 2.1.295, docs: code.claude.com/docs/en/hooks) makes a crash, timeout or unexpected exit block the command instead of letting it through. Also set top-level `"attribution": {"commit": "", "pr": ""}` if `attribution` is absent (never overwrite an existing value).
+
+⚡ **Precheck before registering:** `node --version` and `test -f ~/.claude/hooks/no-ai-coauthor.js` must both succeed, else abort and register nothing. Reason: with `onFailure: "block"` a missing Node or script fails the hook, and a failing hook on this matcher blocks EVERY Bash/PowerShell call (fail-closed by design; recovery = remove the entry with the Edit tool). Known limits: messages piped via stdin (`-F -`) or built with `$(...)` are not scanned; a command that merely mentions a git verb and the trailer text (e.g. a grep) is denied too — split it.
+
+⚡ **Opt-in only** — never registered by the default `/mxSetup`, `--update`, `--update-rules` or `--update-proxy` flows, and Phase 5b skips its row in `references/hooks-table.md`. `--update` leaves an existing registration alone except one step: if an entry with this `command` exists and lacks `onFailure`, add `"onFailure": "block"` (precheck above first). Requires Node.js. Verify: `echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | node ~/.claude/hooks/no-ai-coauthor.js` prints nothing and exits 0.
 
 ## Rules
 

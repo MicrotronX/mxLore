@@ -22,6 +22,7 @@ type
     FDescription: string;
     FHandler: TMxToolHandler;
     FParams: TList<TMxToolParam>;
+    FAlwaysLoad: Boolean;
   public
     constructor Create(const AName: string; AHandler: TMxToolHandler);
     destructor Destroy; override;
@@ -29,6 +30,9 @@ type
     property Name: string read FName;
     property Description: string read FDescription write FDescription;
     property Handler: TMxToolHandler read FHandler;
+    // Claude Code: tools/list _meta "anthropic/alwaysLoad" keeps this tool out
+    // of tool-search deferral (code.claude.com/docs/en/mcp, per-tool _meta).
+    property AlwaysLoad: Boolean read FAlwaysLoad write FAlwaysLoad;
   end;
 
   TMxMcpRegistry = class
@@ -43,6 +47,7 @@ type
     function Desc(const ADescription: string): TMxMcpRegistry;
     function Param(const AName: string; AType: TMxParamType;
       ARequired: Boolean; const ADesc: string): TMxMcpRegistry;
+    function AlwaysLoad: TMxMcpRegistry;
     // Query
     function FindHandler(const AName: string): TMxToolHandler;
     function ToToolListJSON: TJSONArray;
@@ -118,6 +123,10 @@ begin
   Schema.AddPair('properties', Props);
   Schema.AddPair('required', Req);
   Result.AddPair('inputSchema', Schema);
+
+  if FAlwaysLoad then
+    Result.AddPair('_meta',
+      TJSONObject.Create.AddPair('anthropic/alwaysLoad', TJSONTrue.Create));
 end;
 
 { TMxMcpRegistry }
@@ -163,6 +172,13 @@ begin
     P.Description := ADesc;
     FCurrent.FParams.Add(P);
   end;
+  Result := Self;
+end;
+
+function TMxMcpRegistry.AlwaysLoad: TMxMcpRegistry;
+begin
+  if Assigned(FCurrent) then
+    FCurrent.AlwaysLoad := True;
   Result := Self;
 end;
 
