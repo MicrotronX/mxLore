@@ -77,7 +77,8 @@ node ~/.claude/skills/mxKnowledge/scripts/knowledge-cache.js set \
   --doc-id <id> --title "<short name>" --prefix "<path>" [--prefix "<path>" ...]
 ```
 
-Pass the paths exactly as they appear in the *File location* section. The script normalises
+Pass the paths exactly as they appear in the *File location* section. The script expands a leading `~`, resolves a
+relative path against the current directory (absolute paths of either OS style stay as written), normalises
 case and slashes, appends the trailing separator for directories, replaces any previous entry
 for that doc id, and writes atomically. Verify with `... list`.
 

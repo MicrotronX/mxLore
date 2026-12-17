@@ -164,4 +164,4 @@ for part in "${parts[@]}"; do
   fi
 done
 
-printf "%b" "$output"
+printf '%s' "$output"

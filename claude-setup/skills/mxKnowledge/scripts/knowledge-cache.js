@@ -25,7 +25,13 @@ const CACHE = path.join(os.homedir(), '.claude', 'knowledge-paths.json');
 // Returns { prefix, path }: prefix is the lowercased, slash-normalised match string read by
 // the hook; path keeps the original case for on-disk checks (verify).
 function normalisePrefix(p) {
-  const orig = String(p).trim();
+  // The hook compares against absolute paths, so a relative prefix would never match.
+  const raw = String(p).trim();
+  // A leading ~ expands to the home directory; only a relative path is resolved; an absolute path of either OS style is kept as written,
+  // because dossier locations may come from another machine.
+  const home = raw.replace(/^~(?=$|[\\/])/, os.homedir());
+  const abs = /^(?:[A-Za-z]:[\\/]|[\\/])/.test(home) ? home : path.resolve(home);
+  const orig = /[\\/]$/.test(raw) && !/[\\/]$/.test(abs) ? abs + path.sep : abs;
   const fwd = orig.replace(/\\/g, '/');
   let s = fwd.toLowerCase();
   // A directory prefix must end in "/" or it would also match a sibling whose name

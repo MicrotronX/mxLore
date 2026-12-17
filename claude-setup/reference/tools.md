@@ -58,4 +58,4 @@
 - **mx_session_delta:** Pass `session_id` from orchestrate-state.json so the cutoff is your session's `started_at`. `limit` default 50, max 200. Response is metadata-only (id, doc_type, slug, title, status, updated_at) — no `summary_l1`. Use mx_detail for bodies
 - **mx_fetch:** HTTP GET/POST against an INI host allowlist (`[Fetch] AllowedHosts=`). Default-deny (localhost only). For MCP clients without native WebFetch (e.g. Cowork). Headers limited to `Authorization, X-MXSA-Key, X-API-Key, Content-Type, Accept`. `body` and `headers` are JSON-encoded strings. Response body capped at 50 KB (truncated flag), JSON auto-parsed on `application/json`. Rate limit 1 req/sec per `session_id`. Same-host redirects only, max 3 hops. Build 85+
 - **mx_get_env fallback:** Key→Developer→_global (with `source` field in response)
-- **Notes vs. Docs:** `mx_create_note` for notes/bugreports/feature requests, `mx_create_doc` for specs/plans/decisions
+- **Notes vs. Docs:** `mx_create_doc` for every document type (notes, bugreports, feature requests, specs, plans, decisions); `mx_create_note` only for review comments on an existing doc (`parent_doc_id` + a `review-*` tag)

@@ -12,9 +12,9 @@ to `mx_ping` then fails with a tool-not-found / validation error — NOT with a
 server error. A skill that reads that failure as "MCP unreachable" drops into
 its local fallback, persists nothing (findings, docs, session notes) and still
 reports a successful run. Observed live 2026-08-31: a checker spawned as a
-subagent reported "MCP-Server nicht erreichbar", 6 findings were never
+subagent reported "MCP server unreachable", 6 findings were never
 persisted, the server was answering the main session the whole time. Same
-failure class as an "erledigt" marker written before the proof.
+failure class as a "done" marker written before the proof.
 
 ## The step (run once, before the first `mx_*` call)
 

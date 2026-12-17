@@ -12,7 +12,7 @@ proactive: persist when decision/plan/spec emerges in chat
 PreCompact hook ACTIVE (command-type): manual /compact with unsaved work is blocked once → /mxSave first; auto-compact is not hooked. After compact SessionStart re-briefs (resume handoff, else mxOrchestrate resume). ~15-20 tool calls→proactive /mxSave
 Cycle (manual): /mxSave→/compact→new session→mx_briefing manually→lean main context, MCP holds detail history
 ⚡ resume-quality = DEFAULT of EVERY /mxSave. save+clear/new-session (any phrasing)→/mxSave FIRST — save+clear = the OCCASION for /clear, !the condition for resume-quality. `--delta-check` flag = check only, !a save. Mechanics=mxSave skill (SSoT), !duplicate here
-last_save_deltas≥15→mxSave aktive Compact-Frage. ≥10→Tipp-Zeile. ≥1→Marketing-Zeile. ==0→silent
+last_save_deltas≥15→mxSave asks the clear-cycle question. ≥10→tip line. ≥1→marketing line. ==0→silent
 
 ## Context
 3+files→Agent(Explore) !sequential reads. codebase-search→subagent !main-ctx
@@ -26,7 +26,7 @@ grep-first→read(offset/limit) !>200lines !speculative
 mx_create_doc/mx_update_doc with long content→Background-Subagent !main-ctx (body stays out of history)
 mx_detail max_content_tokens=600 default !full-text-read unless editing. mx_recall/mx_decision_trace return full content—use sparingly
 mx_search include_content=false limit=3-5. mx_briefing token_budget=1000-1500
-mx_skill_findings_list paginate(limit=10) !full-list
+mx_skill_findings_list limit=10 (no paging param) !full-list
 Edit surgical 1-5L. multi-line→Write or background-subagent
 tail -15 default for logs. wider only on need
 status.md ≤4KB AND line≤1KB (same byte unit as CLAUDE.md, !line-count) pointer-only(MCP IDs) !duplicate-content. Block without #NNNN !deleted →write to MCP first

@@ -202,7 +202,9 @@ try {
   const split = c => c.split(/[\s"'`<>|;&()=]+/).filter(Boolean);
   const unquoted = cmd.replace(/\\(?=[^\s\\/])/g, '').replace(/["']/g, '');
   const masked = cmd.replace(/\$\([^()]*\)|`[^`]*`/g, '$SUB');
-  const tokens = [...new Set([...split(cmd), ...split(unquoted), ...split(masked)])];
+  const all = [...split(cmd), ...split(unquoted), ...split(masked)];
+  // attached option value: `commit -F.env` / `-aF.env` reads the file named after the F
+  const tokens = [...new Set([...all, ...all.map(t => t.replace(/^-[A-Za-z]*F(?=.)/, ''))])];
   const hits = tokens.filter(t => isEnvToken(t, cwd));
   if (hits.length === 0) process.exit(0);
 
@@ -217,7 +219,7 @@ try {
     if (isHelper(v)) return true;
     if (LOCAL_TOOLS.has(v.verb) || LOCAL_TOOLS.has(v.verb + '.exe')) return true;  // locally sanctioned tool
     // options that read file NAMES from a file print those lines in their error messages
-    if (/(^|\s)(--files0-from|--files-from)(=|\s|$)/.test(seg)) return false;
+    if (/(^|\s)(--files0-from|--files-from|--pathspec-from-file)(=|\s|$)/.test(seg)) return false;
     if (v.verb === 'file' && /(^|\s)-[A-Za-z]*f/.test(seg)) return false;
     if (SAFE_VERBS.has(v.verb)) return true;
     // write-only: `echo 'KEY=' >> x.env` / `printf ... > x.env` — the .env appears ONLY as
@@ -237,6 +239,16 @@ try {
         if (w.startsWith('-')) continue;
         sub = w.toLowerCase(); break;
       }
+      // -F/--file <file> on any VCS verb: commit/ci/propset store that file's content in history
+      // (git log / svn propget print it later) — with a guarded token in the segment that is a
+      // read, not a safe verb.
+      // add/restore/checkout/reset/stash -p|--patch|-i|--interactive print the file's hunks.
+      // Quoted text (a -m message) is data, not flags.
+      const flags = seg.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, ' ');
+      const hunks = /^(add|restore|checkout|reset|stash)$/.test(sub) &&
+        /(^|\s)(--patch|--interactive|-[A-Za-z]*[pi][A-Za-z]*)(\s|=|$)/.test(flags);
+      if ((hunks || /(^|\s)(--file(=|\s|$)|-[A-Za-z]*F)/.test(flags)) &&
+          seg.split(/[\s"'`<>|;&()=]+/).filter(Boolean).some(t => isEnvToken(t.replace(/^-[A-Za-z]*F/, ''), cwd))) return false;
       return VCS_SAFE_SUB.has(sub);
     }
     if (COPY_VERBS.has(v.verb)) {
