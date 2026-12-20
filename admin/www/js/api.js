@@ -119,6 +119,10 @@ const Api = (function () {
     return request('PUT', '/keys/' + keyId, { permissions: permissions });
   }
 
+  function extendKey(keyId) {
+    return request('PUT', '/keys/' + keyId, { extend: true });
+  }
+
   function updateKeyKind(keyId, keyKind) {
     return request('PUT', '/keys/' + keyId, { key_kind: keyKind });
   }
@@ -345,6 +349,7 @@ const Api = (function () {
     rotateKey: rotateKey,
     updateKey: updateKey,
     updateKeyKind: updateKeyKind,
+    extendKey: extendKey,
     getEnvironments: getEnvironments,
     deleteEnvironment: deleteEnvironment,
     getProjects: getProjects,

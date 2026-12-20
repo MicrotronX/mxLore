@@ -343,6 +343,101 @@ begin
       Exit;
     end;
 
+    // FR#24526: PUT /keys/:id {extend:true} renews for the role default period
+    // (current permissions), {expires_at:'YYYY-MM-DD'} sets an explicit end
+    // date (23:59:59, must be in the future). Never clears the expiry.
+    var ExtendV: TJSONValue := Body.GetValue('extend');
+    var ExtendDate: string := '';
+    if Body.GetValue('expires_at') <> nil then
+      ExtendDate := Trim(Body.GetValue<string>('expires_at', ''));
+    if ((ExtendV <> nil) and (ExtendV is TJSONTrue)) or (ExtendDate <> '') then
+    begin
+      var NewExp: TDateTime := 0;
+      var ExtDays: Integer := 30;
+      var CurExp: TDateTime := 0;
+      var ExtPerms: string;
+      if ExtendDate <> '' then
+      begin
+        var Y, M, D: Integer;
+        var Ok: Boolean := (Length(ExtendDate) = 10) and (ExtendDate[5] = '-') and
+          (ExtendDate[8] = '-');
+        for var I := 1 to Length(ExtendDate) do
+          if (I <> 5) and (I <> 8) and not CharInSet(ExtendDate[I], ['0'..'9']) then
+            Ok := False;
+        Ok := Ok and
+          TryStrToInt(Copy(ExtendDate, 1, 4), Y) and
+          TryStrToInt(Copy(ExtendDate, 6, 2), M) and
+          TryStrToInt(Copy(ExtendDate, 9, 2), D);
+        if Ok then
+          Ok := (Y >= 2000) and (Y <= 2100) and
+            TryEncodeDateTime(Y, M, D, 23, 59, 59, 0, NewExp);
+        if Ok and (NewExp <= Now) then Ok := False;
+        if not Ok then
+        begin
+          MxSendError(C, 400, 'invalid_expires_at');
+          Exit;
+        end;
+      end;
+      Ctx := APool.AcquireContext;
+      // Existence check separate (RowsAffected counts changed rows only).
+      Qry := Ctx.CreateQuery(
+        'SELECT permissions, expires_at FROM client_keys ' +
+        'WHERE id = :id AND is_active = TRUE AND revoked_at IS NULL');
+      try
+        Qry.ParamByName('id').AsInteger := AKeyId;
+        Qry.Open;
+        if Qry.IsEmpty then
+        begin
+          MxSendError(C, 404, 'key_not_found');
+          Exit;
+        end;
+        ExtPerms := Qry.FieldByName('permissions').AsString;
+        // Role-default renewal never shortens a later expiry and never turns
+        // a key without expiry into an expiring one.
+        if ExtendDate = '' then
+        begin
+          if Qry.FieldByName('expires_at').IsNull then
+          begin
+            MxSendError(C, 409, 'no_expiry');
+            Exit;
+          end;
+          CurExp := Qry.FieldByName('expires_at').AsDateTime;
+        end;
+      finally
+        Qry.Free;
+      end;
+      if SameText(ExtPerms, 'admin') then ExtDays := 180
+      else if SameText(ExtPerms, 'readwrite') then ExtDays := 90;
+      if ExtendDate = '' then
+      begin
+        NewExp := Now + ExtDays;
+        if CurExp > NewExp then
+          NewExp := CurExp;
+      end;
+      // Renewal reset: clear last_warned_stage so the next cycle warns again.
+      Qry := Ctx.CreateQuery(
+        'UPDATE client_keys SET expires_at = :exp, last_warned_stage = NULL ' +
+        'WHERE id = :id AND is_active = TRUE AND revoked_at IS NULL');
+      try
+        Qry.ParamByName('exp').AsDateTime := NewExp;
+        Qry.ParamByName('id').AsInteger := AKeyId;
+        Qry.ExecSQL;
+      finally
+        Qry.Free;
+      end;
+      ALogger.Log(mlInfo, 'Key expiry extended: ID ' + IntToStr(AKeyId) +
+        ' -> ' + FormatDateTime('yyyy-mm-dd hh:nn', NewExp));
+      Json := TJSONObject.Create;
+      try
+        Json.AddPair('ok', TJSONBool.Create(True));
+        Json.AddPair('expires_at', FormatDateTime('dd.mm.yyyy hh:nn', NewExp));
+        MxSendJson(C, 200, Json);
+      finally
+        Json.Free;
+      end;
+      Exit;
+    end;
+
     Permissions := Body.GetValue<string>('permissions', '');
     if (Permissions = '') or
        (not SameText(Permissions, 'read') and

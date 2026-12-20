@@ -1855,9 +1855,21 @@ begin
           else NewStage := '14d';
 
           // Cheap app-level guard; authoritative atomic check is in the UPDATE.
-          if (TargetProjectId <= 0)
-             or (KeyStageOrdinal(NewStage) <= KeyStageOrdinal(LastStage)) then
+          if KeyStageOrdinal(NewStage) <= KeyStageOrdinal(LastStage) then
           begin
+            Qry.Next;
+            Continue;
+          end;
+
+          // No project ACL row => no inbox target. Stage is not advanced, so
+          // log per run for each key at a new stage; the mx_session_start
+          // warning on the key in use covers this case.
+          if TargetProjectId <= 0 then
+          begin
+            FLogger.Log(mlInfo, Format(
+              'Key-expiry cadence: key_id=%d stage=%s has no inbox target ' +
+              '(developer without project access); see session_start warning',
+              [KeyId, NewStage]));
             Qry.Next;
             Continue;
           end;

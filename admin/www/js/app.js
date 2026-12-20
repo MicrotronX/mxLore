@@ -478,7 +478,7 @@ var App = (function () {
 
   async function loadKeys(developerId) {
     var tbody = $('#keys-table-body');
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:16px"><span class="spinner"></span></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:16px"><span class="spinner"></span></td></tr>';
 
     try {
       var data = await Api.getKeys(developerId);
@@ -509,6 +509,8 @@ var App = (function () {
           '<option value="cloud"' + (kind === 'cloud' ? ' selected' : '') + '>cloud</option>' +
           '</select>';
         var actions = '';
+        if (k.is_active && k.expires_at)
+          actions += '<button class="btn btn--small" onclick="App.extendKey(' + k.id + ')" title="Renew for the role\'s default period">Extend</button> ';
         if (k.is_active)
           actions += '<button class="btn btn--small" onclick="App.rotateKey(' + k.id + ')" title="Replace with a new key">Rotate</button> ' +
             '<button class="btn btn--small btn--danger" onclick="App.deactivateKey(' + k.id + ')">Deactivate</button> ';
@@ -518,6 +520,7 @@ var App = (function () {
           '<td class="mono text-secondary" style="font-size:0.78rem">' + escHtml(k.key_prefix || '\u2014') + '</td>' +
           '<td>' + roleSelect + '</td>' +
           '<td>' + kindSelect + '</td>' +
+          '<td>' + keyExpiryCell(k) + '</td>' +
           '<td class="text-secondary mono" style="font-size:0.78rem">' + formatDate(k.last_used_at) + '</td>' +
           '<td class="text-secondary mono" style="font-size:0.78rem">' + escHtml(k.last_used_ip || '\u2014') + '</td>' +
           '<td>' + keyStatusBadge(k) + '</td>' +
@@ -528,9 +531,9 @@ var App = (function () {
       var inactiveKeys = keys.filter(function (k) { return !k.is_active; });
       var html = activeKeys.length
         ? activeKeys.map(keyRow).join('')
-        : '<tr><td colspan="8"><div class="empty-state">No active API keys</div></td></tr>';
+        : '<tr><td colspan="9"><div class="empty-state">No active API keys</div></td></tr>';
       if (inactiveKeys.length) {
-        html += '<tr class="keys-section-row"><td colspan="8" style="padding:10px 8px 6px;border-top:2px solid var(--border, #ddd)">' +
+        html += '<tr class="keys-section-row"><td colspan="9" style="padding:10px 8px 6px;border-top:2px solid var(--border, #ddd)">' +
           '<button type="button" class="btn btn--small" onclick="App.toggleInactiveKeys()">' +
           (showInactiveKeys ? '&#9662;' : '&#9656;') + ' Deactivated &amp; rotated (' + inactiveKeys.length + ')</button></td></tr>';
         if (showInactiveKeys)
@@ -538,6 +541,33 @@ var App = (function () {
       }
       tbody.innerHTML = html;
     } catch (err) { /* handled by session check */ }
+  }
+
+  // expires_at arrives as "dd.mm.yyyy hh:nn" (server-local). Past expiry the
+  // key keeps read access for 24 hours, then authentication fails.
+  function keyExpiryCell(k) {
+    var raw = k.expires_at;
+    if (!raw) return '<span class="text-secondary">never</span>';
+    var p = String(raw).match(/(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2})/);
+    if (!p) return '<span class="text-secondary mono" style="font-size:0.78rem">' + escHtml(raw) + '</span>';
+    var exp = new Date(p[3], p[2] - 1, p[1], p[4], p[5]);
+    var date = p[1] + '.' + p[2] + '.' + p[3];
+    var full = escHtml(raw);
+    var ms = exp.getTime() - Date.now();
+    var day = 86400000;
+    if (!k.is_active)
+      return '<span class="text-secondary mono" style="font-size:0.78rem" title="' + full + '">' + date + '</span>';
+    if (ms <= -day)
+      return '<span class="badge badge--inactive" title="Expired ' + full + ', rejected since 24 hours later">Expired</span>';
+    if (ms <= 0)
+      return '<span class="badge badge--warning" title="Expired ' + full + '. Read-only until ' +
+        escHtml(formatDate(new Date(exp.getTime() + day).toISOString())) + ', then rejected">Read-only</span>';
+    if (ms < 14 * day) {
+      var d = Math.floor(ms / day);
+      return '<span class="badge badge--warning" title="Expires ' + full + '">' +
+        (d >= 1 ? 'in ' + d + (d === 1 ? ' day' : ' days') : 'today') + '</span>';
+    }
+    return '<span class="mono" style="font-size:0.78rem" title="' + full + '">' + date + '</span>';
   }
 
   function keyStatusBadge(k) {
@@ -678,6 +708,15 @@ var App = (function () {
       $('#key-reveal-value').textContent = data.key;
       $('#key-reveal').classList.add('visible');
       $('#modal-new-key').classList.add('visible');
+      loadKeys(currentDeveloper);
+    }).catch(function (err) {
+      showAlert('detail-alert', 'error', 'Error: ' + err.message);
+    });
+  }
+
+  function extendKey(keyId) {
+    Api.extendKey(keyId).then(function (data) {
+      showAlert('detail-alert', 'success', 'Key renewed until ' + (data && data.expires_at ? data.expires_at : ''));
       loadKeys(currentDeveloper);
     }).catch(function (err) {
       showAlert('detail-alert', 'error', 'Error: ' + err.message);
@@ -4554,6 +4593,7 @@ var App = (function () {
     deleteEnvironment: deleteEnvironment,
     hardDeleteKey: hardDeleteKey,
     rotateKey: rotateKey,
+    extendKey: extendKey,
     toggleInactiveKeys: toggleInactiveKeys,
     changeKeyRole: changeKeyRole,
     changeKeyKind: changeKeyKind,

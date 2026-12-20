@@ -39,6 +39,23 @@ uses
 
 { SafeExecute }
 
+// Denial log context: key id and developer id only (never key material).
+function DenialLogContext(const AAuth: TMxAuthResult): string;
+begin
+  Result := Format(' [key_id=%d developer_id=%d', [AAuth.KeyId, AAuth.DeveloperId]);
+  if AAuth.AuthReason = AR_KEY_EXPIRED_GRACE then
+    Result := Result + ' reason=' + AR_KEY_EXPIRED_GRACE;
+  Result := Result + ']';
+end;
+
+function DenialClientSuffix(const AAuth: TMxAuthResult): string;
+begin
+  if AAuth.AuthReason = AR_KEY_EXPIRED_GRACE then
+    Result := ' (API key expired: write access suspended during the 24h grace - renew the key)'
+  else
+    Result := '';
+end;
+
 function SafeExecute(AHandler: TMxToolHandler; const AParams: TJSONObject;
   APool: TMxConnectionPool; ALogger: IMxLogger): TJSONObject;
 var
@@ -111,14 +128,22 @@ begin
     end;
     on E: EMxError do
     begin
-      ALogger.Log(mlWarning, E.Message);
-      Result := MxErrorResponse(E.Code, E.Message);
+      if (E.Code = 'SEND_DENIED') or (E.Code = 'ACCESS_DENIED') then
+      begin
+        ALogger.Log(mlWarning, E.Code + ': ' + E.Message + DenialLogContext(Auth));
+        Result := MxErrorResponse(E.Code, E.Message + DenialClientSuffix(Auth));
+      end
+      else
+      begin
+        ALogger.Log(mlWarning, E.Message);
+        Result := MxErrorResponse(E.Code, E.Message);
+      end;
     end;
     on E: EMxAccessDenied do
     begin
       // Access-denied remains WARN — could indicate probing/abuse.
-      ALogger.Log(mlWarning, 'Access denied: ' + E.Message);
-      Result := MxErrorResponse('ACCESS_DENIED', E.Message);
+      ALogger.Log(mlWarning, 'Access denied: ' + E.Message + DenialLogContext(Auth));
+      Result := MxErrorResponse('ACCESS_DENIED', E.Message + DenialClientSuffix(Auth));
     end;
     on E: EFDDBEngineException do
     begin

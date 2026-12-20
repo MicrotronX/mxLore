@@ -42,6 +42,18 @@ begin
     FormatDateTime('yyyy-mm-dd hh:nn:ss', NowLocal));
 end;
 
+// "within 24 hours" / "in N days" for the key-expiry session warning.
+function KeyExpiryInText(AExpiresAt: TDateTime): string;
+var
+  Days: Integer;
+begin
+  Days := DaysBetween(Now, AExpiresAt);
+  if Days = 0 then
+    Result := 'within 24 hours'
+  else
+    Result := 'in ' + IntToStr(Days) + ' days';
+end;
+
 function HandleSessionStart(const AParams: TJSONObject;
   AContext: IMxDbContext): TJSONObject;
 var
@@ -486,6 +498,33 @@ begin
   except
     Data.Free;
     raise;
+  end;
+
+  // Key-expiry notice for the key in use. Sits outside the try/except above:
+  // Data is owned by Result from MxSuccessResponse on.
+  try
+    var KeyAuth := MxGetThreadAuth;
+    if KeyAuth.ExpiresAt > 0 then
+    begin
+      if KeyAuth.AuthReason = AR_KEY_EXPIRED_GRACE then
+        (Result.GetValue('warnings') as TJSONArray).Add(Format(
+          'API key ''%s'' expired %s: read-only until %s, then rejected - ' +
+          'renew it in the admin UI now',
+          [KeyAuth.KeyName,
+           FormatDateTime('dd.mm.yyyy hh:nn', KeyAuth.ExpiresAt),
+           FormatDateTime('dd.mm.yyyy hh:nn', IncHour(KeyAuth.ExpiresAt, 24))]))
+      else if (KeyAuth.ExpiresAt > Now)
+          and (KeyAuth.ExpiresAt <= IncDay(Now, 14)) then
+        (Result.GetValue('warnings') as TJSONArray).Add(Format(
+          'API key ''%s'' expires %s (%s) - renew it in the admin UI',
+          [KeyAuth.KeyName,
+           FormatDateTime('dd.mm.yyyy hh:nn', KeyAuth.ExpiresAt),
+           KeyExpiryInText(KeyAuth.ExpiresAt)]));
+    end;
+  except
+    on E: Exception do
+      AContext.Logger.Log(mlWarning,
+        '[mx_session_start] key-expiry warning failed: ' + E.Message);
   end;
 end;
 
