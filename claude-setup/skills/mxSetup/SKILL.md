@@ -81,7 +81,12 @@ ReadTimeout=120000
 Polling=1
 PollInterval=15
 ```
-4. **Orchestrator (opt-in, Windows only).** mx_ping has `orchestrator_download_url` AND `orchestrator_sha256` AND `uname` = MINGW/MSYS/CYGWIN → else skip silently (no message). AskUserQuestion once: "Use the mxLore Orchestrator web UI for Claude Code tabs?" No → skip. Yes →
+4. **Orchestrator (opt-in, Windows + macOS Apple Silicon).** Gate per `uname -s`: MINGW/MSYS/CYGWIN → mx_ping must have `orchestrator_download_url` AND `orchestrator_sha256`; Darwin on Apple Silicon (`uname -m` = arm64, or `sysctl -n hw.optional.arm64` = 1 under Rosetta; Intel Mac → skip silently) → mx_ping must have `orchestrator_download_url_darwin_arm64` AND `orchestrator_sha256_darwin_arm64` (older server: fields missing); anything else or fields missing → skip silently (no message). AskUserQuestion once: "Use the mxLore Orchestrator web UI for Claude Code tabs?" No → skip. Yes → macOS:
+```bash
+ORCH_URL="<orchestrator_download_url_darwin_arm64>" ORCH_SHA256="<orchestrator_sha256_darwin_arm64>" \
+bash ~/.claude/skills/mxSetup/scripts/install-orchestrator.sh
+```
+   macOS script: Intel Mac → "not supported" message, exit 2. Else downloads via curl → `.new`, SHA256 check, `chmod 755`, rename into `~/.claude/mxLoreOrchestrator`, then builds `~/Applications/mxLore Orchestrator.app` (no Terminal window, log `~/Library/Logs/mxLoreOrchestrator.log`) and a Desktop link to it without asking. Tell the user: start = double-click "mxLore Orchestrator" on the Desktop, open https://localhost:8443; first sign-in = setup code from `~/Library/Application Support/mxLoreOrchestrator/setup-code.txt` + an mxLore key, then 2FA setup. Windows:
 ```bash
 ORCH_URL="<orchestrator_download_url>" ORCH_SHA256="<orchestrator_sha256>" \
 ORCH_FILES="<name>=<sha256> ..." \
@@ -216,7 +221,7 @@ commit, tag and PR text.
 ## Update Modes
 
 ### `--update` (full refresh)
-Runs, in this order: Phase 2 (skills + hooks + reference from GitHub), the proxy version-check (same flow as Phase 3, download only if version differs), Phase 5 (config + `~/.claude/CLAUDE.md` mx-rules marker block, including 5b-Retired), and the orchestrator refresh: same mx_ping/Windows gate as Phase 3 step 4, `MODE=update` + same env → script updates only if `~/.claude/mxLoreOrchestrator.exe` exists AND its SHA256 differs; not installed → skip, !ask again. !kill the running orchestrator (terminal sessions die) — exit 0 → tell the user to restart it. Use after upstream `mxLore-skills` changes or when several things are out of date.
+Runs, in this order: Phase 2 (skills + hooks + reference from GitHub), the proxy version-check (same flow as Phase 3, download only if version differs), Phase 5 (config + `~/.claude/CLAUDE.md` mx-rules marker block, including 5b-Retired), and the orchestrator refresh: same mx_ping/platform gate as Phase 3 step 4, `MODE=update` + same env per platform → script updates only if `~/.claude/mxLoreOrchestrator.exe` (Windows) / `~/.claude/mxLoreOrchestrator` (macOS) exists AND its SHA256 differs; not installed → skip, !ask again. !kill the running orchestrator (terminal sessions die) — exit 0 → tell the user to restart it. Use after upstream `mxLore-skills` changes or when several things are out of date.
 
 ⚡ **Ordering: proxy before retired-hook removal.** `mx_ping` exposes proxy *download URLs* (`proxy_download_url`, `proxy_download_url_darwin_arm64`, `proxy_download_url_darwin_amd64` — see Phase 3), NOT a version number to diff against the locally installed proxy, so an installed-vs-server version compare is not currently possible from `mx_ping` alone. Given that gap, treat the installed proxy as potentially older than 1.0.9 by default: run Phase 3 (proxy update) BEFORE Phase 5b-Retired (hook removal) in every `--update`. Reason: a proxy older than 1.0.9 still writes `agent_inbox_<slug>.json` files (the old buffer protocol); if the retired hook is removed first, nothing reads that buffer any more and messages sit pending until the next manual `mx_agent_inbox` call. Skills-without-proxy update is degraded (delayed delivery), never lost (the buffer still accumulates) — but the order still matters to avoid the degraded window.
 
