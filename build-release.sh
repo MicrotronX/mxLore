@@ -45,6 +45,12 @@ cp "${ORCH}/bin/OpenConsole.exe"          "${OUTDIR}/orchestrator/" || { echo "E
 cp "${ORCH}/THIRD-PARTY-NOTICES.txt"      "${OUTDIR}/orchestrator/" || { echo "ERROR: copy failed: THIRD-PARTY-NOTICES.txt"; exit 1; }
 cp "${ORCH}/README.md"                    "${OUTDIR}/orchestrator/" || { echo "ERROR: copy failed: README.md"; exit 1; }
 
+# macOS (arm64) orchestrator: built by build.sh next to the Windows EXE. No conpty.dll / OpenConsole.exe (Windows-only).
+ORCH_DARWIN="$(dirname "${ORCH_EXE}")/darwin/mxLoreOrchestrator"
+mkdir -p "${OUTDIR}/orchestrator/darwin" || { echo "ERROR: cannot create ${OUTDIR}/orchestrator/darwin"; exit 1; }
+cp "${ORCH_DARWIN}"                       "${OUTDIR}/orchestrator/darwin/" || { echo "ERROR: copy failed: ${ORCH_DARWIN}"; exit 1; }
+cp "${ORCH}/THIRD-PARTY-NOTICES.txt"      "${OUTDIR}/orchestrator/darwin/" || { echo "ERROR: copy failed: darwin THIRD-PARTY-NOTICES.txt"; exit 1; }
+
 # Config
 cp "${SRCDIR}/mxLoreMCP.ini.example" "${OUTDIR}/"
 

@@ -1,6 +1,6 @@
 package main
 
-// Dropped files (FR#19592): the browser only hands over name and bytes of a
+// Dropped files: the browser only hands over name and bytes of a
 // file dragged into a terminal, never its original path. The file is stored
 // under <dataDir>/drops and the absolute path is what the page types into the
 // terminal, so Claude Code can read it like a path dropped into a native window.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -164,7 +165,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"authenticated": ok, "totpEnabled": totpOn, "developer": dev, "loginKind": kind,
-		"setupMode": setup, "mustEnroll2FA": ok && s.mustEnroll(e)})
+		"setupMode": setup, "mustEnroll2FA": ok && s.mustEnroll(e), "platform": runtime.GOOS})
 }
 
 // --- projects ---
@@ -260,7 +261,7 @@ func (s *Server) handleProjectCreate(w http.ResponseWriter, r *http.Request) {
 			return errors.New("group")
 		}
 		for _, x := range c.Projects {
-			if strings.EqualFold(x.Path, path) {
+			if samePath(x.Path, path) {
 				return errors.New("duplicate")
 			}
 		}
@@ -655,7 +656,16 @@ func (s *Server) restoreWorkspace() ([]TabInfo, []string) {
 			continue
 		}
 		seen[k] = true
-		t, err := s.tabs.Open(p, mode, sid)
+		// Same lock as handleTabCreate: the running-check and Open are one step,
+		// so a concurrent restore or resume cannot start the same session twice.
+		t, err := func() (*Tab, error) {
+			s.tabs.openMu.Lock()
+			defer s.tabs.openMu.Unlock()
+			if sid != "" && s.tabs.RunningBySession(sid) != nil {
+				return nil, errors.New("session already running")
+			}
+			return s.tabs.Open(p, mode, sid)
+		}()
 		if err != nil {
 			skipped = append(skipped, e.ProjectID)
 			continue
@@ -846,6 +856,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	writeDone := make(chan struct{})
 	go func() {
 		defer close(writeDone)
+		// Closing on every exit unblocks the reader below instead of leaving
+		// it parked until the read deadline.
+		defer conn.Close()
 		// The grid goes first: the client sizes its terminal to the PTY grid
 		// before the scrollback is written into it.
 		conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -885,6 +898,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			case <-ping.C:
+				if e, ok := s.auth.Alive(r); !ok || s.mustEnroll(e) {
+					conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "session_invalid"), time.Now().Add(time.Second))
+					conn.Close()
+					return
+				}
 				if conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)) != nil {
 					conn.Close()
 					return
@@ -901,6 +919,13 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
 		switch typ {
 		case websocket.BinaryMessage:
+			// Input reaches a shell: re-check the session per frame, so a
+			// revoked session cannot type even before the next ping check.
+			if e, ok := s.auth.Alive(r); !ok || s.mustEnroll(e) {
+				conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "session_invalid"), time.Now().Add(time.Second))
+				conn.Close()
+				break
+			}
 			t.write(data)
 		case websocket.TextMessage:
 			var m struct {

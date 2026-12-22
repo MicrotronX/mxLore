@@ -62,7 +62,7 @@ func (a *Auth) enterSetupMode() {
 	if p == "" {
 		return
 	}
-	if err := writePrivateFile(p, []byte(code+"\r\n")); err != nil {
+	if err := writePrivateFile(p, []byte(code+setupCodeEOL)); err != nil {
 		a.logf("setup: writing the setup code file failed: %v", err)
 		return
 	}
@@ -171,7 +171,7 @@ func (s *Server) handleSetupGet(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"setupMode": setup, "mxLoreUrl": c.MxLoreURL, "bound": bound,
 		"totpEnabled": c.TOTPSecret != "", "setupCodePath": path,
-		"proxyKeyAvailable": s.localClient(r) &&!setup && c.TOTPSecret != "" && s.auth.proxyKey != nil && s.auth.proxyKey() != ""})
+		"proxyKeyAvailable": s.localClient(r) && !setup && c.TOTPSecret != "" && s.auth.proxyKey != nil && s.auth.proxyKey() != ""})
 }
 
 // handleSetupURL changes the mxLore address before sign-in. In setup mode the

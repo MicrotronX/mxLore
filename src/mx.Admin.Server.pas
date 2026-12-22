@@ -311,6 +311,8 @@ begin
   end;
   if AFile = '' then
     ExePath := ResolveOrchestratorExePath
+  else if SameText(AFile, 'darwin-arm64') then
+    ExePath := ResolveOrchestratorDarwinArm64Path
   else
     ExePath := ResolveOrchestratorFilePath(AFile);
   if ExePath = '' then

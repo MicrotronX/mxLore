@@ -372,6 +372,24 @@ func (a *Auth) Session(w http.ResponseWriter, r *http.Request) (sessionEntry, bo
 	return *e, true
 }
 
+// Alive is a read-only Session: it neither slides the expiry nor touches the
+// cookie, so a long-lived connection cannot keep its session alive on its own.
+func (a *Auth) Alive(r *http.Request) (sessionEntry, bool) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || c.Value == "" {
+		return sessionEntry{}, false
+	}
+	var boundID int
+	a.store.View(func(cfg *Config) { boundID = cfg.MxLoreDeveloperID })
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e, ok := a.sessions[tokenHash(c.Value)]
+	if !ok || (e.Kind == "mxlore" && e.DeveloperID != boundID) || time.Now().After(e.ExpiresAt) {
+		return sessionEntry{}, false
+	}
+	return *e, true
+}
+
 // sweep periodically drops expired sessions and stale failure records.
 func (a *Auth) sweep() {
 	for range time.Tick(sessionTouchStep) {

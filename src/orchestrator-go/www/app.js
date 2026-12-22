@@ -53,9 +53,26 @@
     mxlore_unreachable: "The current mxLore server could not be reached, so your key cannot be checked. Start the orchestrator with --recovery and change the address after signing in."
   };
 
+  // The server reports its platform in /api/me (runtime.GOOS).
+  function isMac() { return state.platform === "darwin"; }
+  const modKey = () => isMac() ? "Cmd" : "Ctrl";
+  const altKeyName = () => isMac() ? "Option" : "Alt";
+  const fileManagerName = () => isMac() ? "Finder" : "Explorer";
+  const MAC_PATH_HINT = "Enter a full path that starts with a slash, for example /Users/name/Projects/example.";
+
+  // Texts and key hints that differ on macOS; Windows keeps the static text from index.html.
+  function applyPlatformText() {
+    if (!isMac()) return;
+    $("paletteBtn").title = "Command palette (Cmd+K)";
+    $("paletteBtn").querySelector("kbd").textContent = "Cmd K";
+    $("emptyPaletteBtn").querySelector("kbd").textContent = "Cmd K";
+    $("railToggle").title = ($("app").classList.contains("rail-collapsed") ? "Expand" : "Collapse") + " (Cmd+B)";
+    $("projPath").placeholder = "/Users/name/Projects/example";
+  }
+
   function describe(e) {
     const code = e && e.data && e.data.error;
-    let msg = (code && errorText[code]) || (e && e.message) || String(e);
+    let msg = (code === "path_not_absolute" && isMac() && MAC_PATH_HINT) || (code && errorText[code]) || (e && e.message) || String(e);
     if (code === "start_failed" && e.data.detail) msg += " " + e.data.detail;
     return msg;
   }
@@ -306,6 +323,8 @@
     try { me = await api("GET", "/api/me"); } catch (e) {}
     if (me && me.mustEnroll2FA) { await showEnroll(); return; }
     state.signedIn = true;
+    if (me && me.platform) state.platform = me.platform;
+    applyPlatformText();
     showIdentity(me);
     $("login").classList.add("hidden");
     $("enroll").classList.add("hidden");
@@ -979,7 +998,7 @@
   async function openExternal(p, what) {
     try {
       await api("POST", "/api/projects/" + encodeURIComponent(p.id) + "/open-" + what);
-      toast(what === "vscode" ? "Opening " + p.name + " in VS Code." : "Opening " + p.name + " in Explorer.");
+      toast(what === "vscode" ? "Opening " + p.name + " in VS Code." : "Opening " + p.name + " in " + fileManagerName() + ".");
     } catch (e) { fail(e); }
   }
 
@@ -1004,7 +1023,7 @@
     items.push({ label: "Move to group", fn: () => setTimeout(() => openMoveMenu(p, x, y, returnTo), 0), sub: true });
     items.push({ label: "Rename", fn: () => renameProject(p) });
     items.push("sep");
-    items.push({ label: "Open in Explorer", fn: () => openExternal(p, "explorer"), disabled: !ok });
+    items.push({ label: "Open in " + fileManagerName(), fn: () => openExternal(p, "explorer"), disabled: !ok });
     items.push({ label: "Open in VS Code", fn: () => openExternal(p, "vscode"), disabled: !ok });
     items.push({ label: "Copy path", fn: () => copyPath(p) });
     items.push("sep");
@@ -1069,7 +1088,7 @@
     $("app").classList.toggle("rail-collapsed", on);
     const t = $("railToggle");
     t.setAttribute("aria-label", on ? "Expand project list" : "Collapse project list");
-    t.title = (on ? "Expand" : "Collapse") + " (Ctrl+B)";
+    t.title = (on ? "Expand" : "Collapse") + " (" + modKey() + "+B)";
     t.setAttribute("aria-expanded", on ? "false" : "true");
     lsSet("mxo.rail.collapsed", on ? "1" : "0");
     hideTip();
@@ -1209,11 +1228,12 @@
       b.addEventListener("click", () => browse(p, true));
       crumbs.appendChild(b);
     };
-    crumb("This PC", "", !res.path);
+    crumb(isMac() ? "Computer" : "This PC", "", !res.path);
     if (res.path) {
-      const parts = res.path.split("\\").filter(Boolean);
-      let acc = "";
-      parts.forEach((part, i) => { acc += part + "\\"; crumb(part, acc, i === parts.length - 1); });
+      const sep = isMac() ? "/" : "\\";
+      const parts = res.path.split(sep).filter(Boolean);
+      let acc = isMac() ? "/" : "";
+      parts.forEach((part, i) => { acc += part + sep; crumb(part, acc, i === parts.length - 1); });
       setPath(res.path);
     }
     const list = $("fsList");
@@ -1333,7 +1353,7 @@
       b.dataset.id = t.id;
       b.appendChild(el("i", "lamp " + lampOf(t)));
       b.appendChild(el("span", "title", tabTitle(t)));
-      b.title = tabTitle(t) + (modeLabel[t.mode] ? " (" + modeLabel[t.mode] + ")" : "") + "\n" + stateText(t) + (i < 9 ? "\nAlt+" + (i + 1) : "");
+      b.title = tabTitle(t) + (modeLabel[t.mode] ? " (" + modeLabel[t.mode] + ")" : "") + "\n" + stateText(t) + (i < 9 ? "\n" + altKeyName() + "+" + (i + 1) : "");
       const x = el("button", "x");
       x.title = "Close tab";
       x.setAttribute("aria-label", "Close " + tabTitle(t));
@@ -1347,11 +1367,11 @@
       b.addEventListener("click", () => { if (state.active !== t.id) activate(t.id); });
       wireTabDrag(b, t);
       b.addEventListener("auxclick", (ev) => { if (ev.button === 1) closeTab(t); });
-      b.addEventListener("contextmenu", (ev) => { ev.preventDefault(); openCtx(t, ev.clientX, ev.clientY); });
+      b.addEventListener("contextmenu", (ev) => { ev.preventDefault(); openCtx(state.tabs.find((x) => x.id === t.id) || t, ev.clientX, ev.clientY); });
       b.addEventListener("keydown", (ev) => {
         if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") { ev.preventDefault(); cycle(ev.key === "ArrowRight" ? 1 : -1, true); }
         else if (ev.key === "Delete") closeTab(t);
-        else if (ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10")) { ev.preventDefault(); const r = b.getBoundingClientRect(); openCtx(t, r.left, r.bottom); }
+        else if (ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10")) { ev.preventDefault(); const r = b.getBoundingClientRect(); openCtx(state.tabs.find((x) => x.id === t.id) || t, r.left, r.bottom); }
       });
       bar.appendChild(b);
     });
@@ -1500,7 +1520,7 @@
       "sep",
       { label: "Add project", fn: openAddProject },
       { label: "New group", fn: () => newGroup() },
-      { label: "Commands (Ctrl+K)", fn: openPalette },
+      { label: "Commands (" + modKey() + "+K)", fn: openPalette },
       "sep",
       { label: "Settings", fn: openSettings },
       { label: "Security", fn: openSecurity },
@@ -1890,7 +1910,7 @@
 
   function commands() {
     const list = [];
-    state.tabs.forEach((t, i) => list.push({ group: "Tab", label: "Switch to " + tabTitle(t), lamp: lampOf(t), key: i < 9 ? "Alt+" + (i + 1) : "", run: () => activate(t.id) }));
+    state.tabs.forEach((t, i) => list.push({ group: "Tab", label: "Switch to " + tabTitle(t), lamp: lampOf(t), key: i < 9 ? altKeyName() + "+" + (i + 1) : "", run: () => activate(t.id) }));
     for (const p of railProjects()) {
       if (!p.exists) continue;
       list.push({ group: "Project", label: p.name, sub: p.path, lamp: projectLamp(p), run: () => openDefault(p) });
@@ -1903,8 +1923,8 @@
     list.push({ group: "Command", label: "mxSave all", run: saveAll });
     list.push({ group: "Command", label: "Save & close all", run: saveCloseAll });
     list.push({ group: "Command", label: "Restore workspace", run: restoreWorkspace });
-    list.push({ group: "Command", label: "Toggle project list", key: "Ctrl+B", run: toggleRail });
-    list.push({ group: "Command", label: "Focus project list", key: "Ctrl+Shift+E", run: focusRail });
+    list.push({ group: "Command", label: "Toggle project list", key: modKey() + "+B", run: toggleRail });
+    list.push({ group: "Command", label: "Focus project list", key: modKey() + "+Shift+E", run: focusRail });
     list.push({ group: "Command", label: "Add project", run: openAddProject });
     list.push({ group: "Command", label: "New group", run: () => newGroup() });
     for (const g of sortedGroups()) list.push({ group: "Group", label: "Restore all in " + g.name, lamp: groupLamp(g.id), run: () => restoreGroup(g) });
@@ -1994,9 +2014,11 @@
 
   function shortcut(ev) {
     if (ev.type !== "keydown") return null;
-    if (ev.ctrlKey && !ev.altKey && !ev.metaKey && (ev.key === "k" || ev.key === "K") && !ev.shiftKey) return "palette";
-    if (ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey && ev.code === "KeyB") return "rail";
-    if (ev.ctrlKey && ev.shiftKey && !ev.altKey && !ev.metaKey && ev.code === "KeyE") return "railfocus";
+    // Command key on macOS, Ctrl elsewhere. Ctrl+Tab and Alt/Option+digit are the same on both.
+    const mod = isMac() ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey;
+    if (mod && !ev.altKey && (ev.key === "k" || ev.key === "K") && !ev.shiftKey) return "palette";
+    if (mod && !ev.altKey && !ev.shiftKey && ev.code === "KeyB") return "rail";
+    if (mod && ev.shiftKey && !ev.altKey && ev.code === "KeyE") return "railfocus";
     if (ev.ctrlKey && !ev.altKey && ev.key === "Tab") return ev.shiftKey ? "prev" : "next";
     if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && /^Digit[1-9]$/.test(ev.code)) return "jump" + ev.code.slice(5);
     return null;
@@ -2109,6 +2131,14 @@
     term.attachCustomKeyEventHandler((ev) => {
       // Ctrl+V / Ctrl+Shift+V: leave it to the browser so the paste event fires.
       if (ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.code === "KeyV") return false;
+      // macOS: Cmd+V pastes and Cmd+C copies a selection through the browser; Ctrl+V and Ctrl+C stay terminal input.
+      if (isMac() && ev.metaKey && !ev.ctrlKey && !ev.altKey && !ev.shiftKey) {
+        if (ev.code === "KeyV") return false;
+        if (ev.code === "KeyC" && term.hasSelection()) {
+          if (ev.type === "keydown") setTimeout(() => term.clearSelection(), 0);
+          return false;
+        }
+      }
       // Ctrl+C with a selection copies (like the Windows console), else it stays ^C; Ctrl+Shift+C always copies.
       // The browser's own copy event fires and xterm fills the clipboard from the selection.
       if (ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.code === "KeyC" && (ev.shiftKey || term.hasSelection())) {
@@ -2310,13 +2340,22 @@
     if (!files.length) { toast("The dropped item carried no file data. Try dragging it again.", true); return; }
     await dropFilesInto(v, files);
   });
+  // Quote a dropped path for the shell behind the terminal. The platform comes from the server.
+  // macOS (zsh/bash): single quotes, an embedded ' becomes '\'' (POSIX shell quoting).
+  // Windows (PowerShell): single quotes unless the path is plain, embedded quote characters doubled.
+  function quoteDropPath(p) {
+    if (state.platform === "darwin") {
+      return /^[A-Za-z0-9._\/:@%+=,-]+$/.test(p) ? p : "'" + p.replace(/'/g, "'\\''") + "'";
+    }
+    return /^[A-Za-z0-9._\\:-]+$/.test(p) ? p : "'" + p.replace(/['‘’‚‛]/g, "$&$&") + "'";
+  }
   async function dropFilesInto(v, files) {
     const paths = [];
     for (const f of files) {
       try { paths.push(await uploadDrop(f)); } catch (e) { fail(e); }
     }
     if (!paths.length) return;
-    send(v, enc.encode(paths.map((p) => (/\s/.test(p) ? '"' + p + '"' : p)).join(" ") + " "));
+    send(v, enc.encode(paths.map(quoteDropPath).join(" ") + " "));
     v.term.focus();
   }
   async function uploadDrop(file) {
@@ -2378,13 +2417,21 @@
     const v = state.views.get(state.active);
     if (v) { v.lastSize = ""; fit(v); }
   });
+  // Output that arrives while a tab is hidden makes xterm measure a viewport height of 0,
+  // so its scroll area ends one screen short and the last lines cannot be reached until
+  // something changes the buffer. xterm has no public call for this; measure again on show.
+  function syncScroll(v) {
+    try { v.term._core.viewport.syncScrollArea(true); } catch (e) {}
+  }
   function fit(v) {
     if (v.box.classList.contains("hidden") || !v.box.clientWidth) return;
     if (!drivesSize(v)) {
       if (v.grid && (v.term.cols !== v.grid.cols || v.term.rows !== v.grid.rows)) v.term.resize(v.grid.cols, v.grid.rows);
+      syncScroll(v);
       return;
     }
     try { v.fitAddon.fit(); } catch (e) {}
+    syncScroll(v);
     // The on-screen keyboard animates the height over many frames; resizing the
     // terminal on each one makes the program redraw mid-flight and leaves broken
     // lines. Reflow locally right away, send the size once it has settled.

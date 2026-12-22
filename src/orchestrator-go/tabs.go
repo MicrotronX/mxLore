@@ -7,17 +7,26 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"unsafe"
-
-	"golang.org/x/sys/windows"
-	"mxloreorchestrator/internal/conpty"
 )
+
+// ptyProc is a running tab process attached to a pseudo terminal. Each
+// platform supplies startProcess (pty_<os>.go).
+type ptyProc interface {
+	Read([]byte) (int, error)
+	Write([]byte) (int, error)
+	Resize(cols, rows int) error
+	// Wait blocks until the process exits and returns its exit code.
+	Wait(ctx context.Context) (int, error)
+	// Kill terminates the process and what it started (Windows: the whole tree via a job object; macOS: the shell's and the foreground process group).
+	Kill()
+	// Close releases the terminal and every handle; a tree still alive ends with it.
+	Close() error
+}
 
 const (
 	scrollbackMax = 1 << 20
@@ -55,7 +64,7 @@ type Tab struct {
 	State     string `json:"state"`
 
 	claudeCmd   string
-	closeOnExit bool        // shell ends with claude; a clean exit closes the tab
+	closeOnExit bool        // a clean exit (code 0) closes the tab; setting applies to Claude and shell tabs
 	inAction    bool        // set by a quick action until save & close; an /exit from it still auto-closes
 	saveGen     int64       // counts save/action starts and cancels; a waiting sequence stops when it no longer matches
 	mgr         *TabManager // set for tabs opened through Open
@@ -68,8 +77,7 @@ type Tab struct {
 	life        sync.Mutex // serializes start/kill sequences (Restart, Close)
 	closed      bool       // set under mu once the tab is closed; start refuses
 	mu          sync.Mutex
-	pty         *conpty.ConPty
-	job         windows.Handle
+	pty         ptyProc
 	gen         int
 	scrollback  []byte
 	viewers     map[*viewer]struct{}
@@ -123,79 +131,44 @@ func (t *Tab) info() TabInfo {
 	return c
 }
 
-func shellExe() string {
-	for _, n := range []string{"pwsh.exe", "powershell.exe"} {
-		if p, err := exec.LookPath(n); err == nil {
-			return p
-		}
-	}
-	return "powershell.exe"
-}
-
 func isClaudeMode(mode string) bool {
 	return mode == "new" || mode == "continue" || mode == "resume"
 }
 
-func buildCommandLine(mode, sessionID, claudeCmd string, closeOnExit bool) (string, error) {
-	cl := fmt.Sprintf(`"%s" -NoLogo`, shellExe())
-	if !closeOnExit || !isClaudeMode(mode) {
-		cl += ` -NoExit`
-	}
+// launchSpec says what a tab runs, independent of the platform shell. Each
+// platform turns it into its own shell invocation inside startProcess.
+type launchSpec struct {
+	claudeCmd string // command that starts Claude Code (never empty)
+	claudeArg string // arguments appended to claudeCmd, with leading blank (or empty)
+	run       bool   // run claudeCmd; false = plain interactive shell
+	keepShell bool   // shell stays after the command ends
+}
+
+func newLaunchSpec(mode, sessionID, claudeCmd string, closeOnExit bool) (launchSpec, error) {
 	if claudeCmd == "" {
 		claudeCmd = "claude"
 	}
-	if strings.ContainsRune(claudeCmd, '"') {
-		return "", errors.New("invalid claude command")
-	}
+	l := launchSpec{claudeCmd: claudeCmd, keepShell: !closeOnExit || !isClaudeMode(mode)}
 	switch mode {
 	case "new":
-		cl += ` -Command "` + claudeCmd + `"`
+		l.run = true
 	case "continue":
-		cl += ` -Command "` + claudeCmd + ` --continue"`
+		l.run, l.claudeArg = true, " --continue"
 	case "resume":
 		if !sessionIDRe.MatchString(sessionID) {
-			return "", errors.New("invalid session id")
+			return l, errors.New("invalid session id")
 		}
-		cl += ` -Command "` + claudeCmd + ` --resume ` + sessionID + `"`
+		l.run, l.claudeArg = true, " --resume "+sessionID
 	case "shell":
 	default:
-		return "", errors.New("invalid mode")
+		return l, errors.New("invalid mode")
 	}
-	return cl, nil
-}
-
-// newKillJob creates a job object that kills all member processes when closed,
-// so closing a tab (or exiting the server) takes the whole process tree down.
-// newKillJob puts pid into a job object that kills the whole process tree when
-// closed. On failure it returns 0 and the reason, so the caller can log it.
-func newKillJob(pid int) (windows.Handle, error) {
-	job, err := windows.CreateJobObject(nil, nil)
-	if err != nil {
-		return 0, fmt.Errorf("CreateJobObject: %w", err)
-	}
-	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
-		windows.CloseHandle(job)
-		return 0, fmt.Errorf("SetInformationJobObject: %w", err)
-	}
-	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
-	if err != nil {
-		windows.CloseHandle(job)
-		return 0, fmt.Errorf("OpenProcess: %w", err)
-	}
-	defer windows.CloseHandle(h)
-	if err := windows.AssignProcessToJobObject(job, h); err != nil {
-		windows.CloseHandle(job)
-		return 0, fmt.Errorf("AssignProcessToJobObject: %w", err)
-	}
-	return job, nil
+	return l, nil
 }
 
 // start launches the process for the tab's current mode. Caller must not hold t.mu.
 func (t *Tab) start() error {
-	cl, err := buildCommandLine(t.Mode, t.SessionID, t.claudeCmd, t.closeOnExit)
+	spec, err := newLaunchSpec(t.Mode, t.SessionID, t.claudeCmd, t.closeOnExit)
 	if err != nil {
 		return err
 	}
@@ -206,45 +179,40 @@ func (t *Tab) start() error {
 	t.mu.Lock()
 	cols, rows := t.cols, t.rows
 	t.mu.Unlock()
-	p, err := conpty.Start(cl, conpty.ConPtyDimensions(cols, rows), conpty.ConPtyWorkDir(t.cwd), conpty.ConPtyEnv(childEnv()))
+	logf := func(format string, a ...any) {
+		if t.mgr != nil {
+			t.mgr.log("tab %s (%s): %s", t.Title, t.ID, fmt.Sprintf(format, a...))
+		}
+	}
+	p, err := startProcess(spec, cols, rows, t.cwd, childEnv(), logf)
 	if err != nil {
 		return err
-	}
-	job, jobErr := newKillJob(p.Pid())
-	if jobErr != nil && t.mgr != nil {
-		t.mgr.log("tab %s (%s): no kill job, child processes may survive close: %v", t.Title, t.ID, jobErr)
 	}
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
-		if job != 0 {
-			windows.TerminateJobObject(job, 1)
-			windows.CloseHandle(job)
-		}
+		p.Kill()
 		p.Close()
 		return errors.New("tab closed")
 	}
-	oldP, oldJob := t.pty, t.job
+	oldP := t.pty
 	t.gen++
 	gen := t.gen
 	t.claudeState = ""
-	t.pty, t.job = p, job
+	t.pty = p
 	t.Running, t.ExitCode = true, nil
 	t.State = "running"
 	t.StartedAt = time.Now().UTC().Format(time.RFC3339)
 	t.mu.Unlock()
-	if oldJob != 0 {
-		windows.TerminateJobObject(oldJob, 1)
-		windows.CloseHandle(oldJob)
-	}
 	if oldP != nil {
+		oldP.Kill()
 		oldP.Close()
 	}
 	go t.readLoop(p, gen)
 	return nil
 }
 
-func (t *Tab) readLoop(p *conpty.ConPty, gen int) {
+func (t *Tab) readLoop(p ptyProc, gen int) {
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
@@ -279,14 +247,12 @@ func (t *Tab) readLoop(p *conpty.ConPty, gen int) {
 		t.mu.Unlock()
 		return
 	}
-	c := int(code)
+	c := code
 	// A save or shutdown in progress keeps the tab so it stays restorable.
 	autoClose := t.closeOnExit && c == 0 && t.mgr != nil && (t.inAction || t.State != "saving" && t.State != "exiting") && !t.mgr.shuttingDown.Load()
 	t.Running, t.ExitCode = false, &c
 	t.State = "exited"
 	t.pty = nil
-	job := t.job
-	t.job = 0
 	msg := viewerMsg{text: true, data: []byte(fmt.Sprintf(`{"type":"exit","code":%d}`, c))}
 	for v := range t.viewers {
 		t.sendLocked(v, msg)
@@ -297,11 +263,8 @@ func (t *Tab) readLoop(p *conpty.ConPty, gen int) {
 		t.mgr.markProjectEnd(t.ProjectID, "exit")
 	}
 	t.resizeMu.Lock() // wait out a resize that captured p before t.pty was cleared
-	p.Close()
+	p.Close()         // also releases the kill job; a tree still alive ends with it
 	t.resizeMu.Unlock()
-	if job != 0 {
-		windows.CloseHandle(job)
-	}
 	if autoClose {
 		t.mgr.closeIfGen(t, gen)
 	}
@@ -427,7 +390,7 @@ func (t *Tab) resizeFrom(v *viewer, cols, rows int, claim bool) {
 	}
 	changed := t.sizeOwner != v || t.cols != cols || t.rows != rows
 	t.sizeOwner = v
-	var p *conpty.ConPty
+	var p ptyProc
 	if t.cols != cols || t.rows != rows {
 		t.cols, t.rows = cols, rows
 		p = t.pty
@@ -450,8 +413,8 @@ func (t *Tab) kill() {
 	defer t.resizeMu.Unlock()
 	t.mu.Lock()
 	t.gen++
-	p, job := t.pty, t.job
-	t.pty, t.job = nil, 0
+	p := t.pty
+	t.pty = nil
 	if t.Running {
 		c := -1
 		t.ExitCode = &c
@@ -459,11 +422,8 @@ func (t *Tab) kill() {
 	t.Running = false
 	t.State = "exited"
 	t.mu.Unlock()
-	if job != 0 {
-		windows.TerminateJobObject(job, 1)
-		windows.CloseHandle(job)
-	}
 	if p != nil {
+		p.Kill()
 		p.Close()
 	}
 }
@@ -488,7 +448,7 @@ type TabManager struct {
 	// openMu makes "is this session already open?" and opening it one step,
 	// so two devices resuming the same session cannot both start it.
 	openMu sync.Mutex
-	logf func(format string, args ...any)
+	logf   func(format string, args ...any)
 	// shuttingDown stops auto-close so FastCloseAll leaves the workspace intact.
 	shuttingDown atomic.Bool
 }
@@ -545,7 +505,7 @@ func (m *TabManager) Open(p Project, mode, sessionID string) (*Tab, error) {
 		sessionID = ""
 	}
 	t := &Tab{ID: randomToken(9), ProjectID: p.ID, Title: p.Name, Mode: mode, SessionID: sessionID,
-		claudeCmd: m.store.ClaudeCmd(), closeOnExit: isClaudeMode(mode) && m.store.CloseOnClaudeExit(), mgr: m, cwd: p.Path, viewers: map[*viewer]struct{}{}, cols: defaultCols, rows: defaultRows}
+		claudeCmd: m.store.ClaudeCmd(), closeOnExit: m.store.CloseOnClaudeExit(), mgr: m, cwd: p.Path, viewers: map[*viewer]struct{}{}, cols: defaultCols, rows: defaultRows}
 	t.startedAt = time.Now()
 	if err := t.start(); err != nil {
 		return nil, err
@@ -556,7 +516,7 @@ func (m *TabManager) Open(p Project, mode, sessionID string) (*Tab, error) {
 	m.persistWorkspace()
 	if isClaudeMode(mode) {
 		m.markProjectEnd(p.ID, "")
-		go m.trackSession(t)
+		m.trackTab(t)
 	}
 	return t, nil
 }
@@ -641,7 +601,7 @@ func (m *TabManager) Restart(id string) (*Tab, error) {
 	closed := t.closed
 	busy := t.State == "saving" || t.State == "exiting"
 	if !closed && !busy {
-		t.closeOnExit = isClaudeMode(t.Mode) && m.store.CloseOnClaudeExit()
+		t.closeOnExit = m.store.CloseOnClaudeExit()
 	}
 	t.mu.Unlock()
 	if closed {
@@ -656,6 +616,12 @@ func (m *TabManager) Restart(id string) (*Tab, error) {
 	t.broadcastGen([]byte("\r\n\x1b[90m--- restarted ---\x1b[0m\r\n"), -1)
 	if err := t.start(); err != nil {
 		return nil, err
+	}
+	if isClaudeMode(t.Mode) {
+		t.mu.Lock()
+		t.startedAt = time.Now()
+		t.mu.Unlock()
+		m.trackTab(t)
 	}
 	return t, nil
 }
@@ -688,13 +654,22 @@ func (m *TabManager) RenameProject(projectID, name string) {
 // sessionPollInterval is how often a claude tab re-checks which session it writes to.
 const sessionPollInterval = 5 * time.Second
 
-// trackSession keeps the stored session id current for the tab's whole lifetime,
-// so /clear, /resume or a new session inside the tab reach the workspace.
-func (m *TabManager) trackSession(t *Tab) {
+// trackTab starts session tracking for the tab's current process generation.
+func (m *TabManager) trackTab(t *Tab) {
+	t.mu.Lock()
+	gen := t.gen
+	t.mu.Unlock()
+	go m.trackSession(t, gen)
+}
+
+// trackSession keeps the stored session id current while process generation gen runs,
+// so /clear, /resume or a new session inside the tab reach the workspace. A restart
+// starts a new tracker for its generation and ends this one.
+func (m *TabManager) trackSession(t *Tab, gen int) {
 	for {
 		time.Sleep(sessionPollInterval)
 		t.mu.Lock()
-		stop := t.closed || !t.Running
+		stop := t.closed || !t.Running || t.gen != gen
 		t.mu.Unlock()
 		if stop {
 			return
@@ -1286,5 +1261,5 @@ func childEnv() []string {
 		}
 		out = append(out, kv)
 	}
-	return out
+	return platformEnv(out)
 }

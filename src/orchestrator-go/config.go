@@ -50,7 +50,7 @@ type Config struct {
 	// the Claude session and the next one waits until the output went quiet.
 	QuickActions []QuickAction `json:"quickActions,omitempty"`
 
-	// CloseOnClaudeExit starts Claude tabs without -NoExit and closes a tab
+	// CloseOnClaudeExit starts Claude tabs without -NoExit and closes Claude and shell tabs
 	// when Claude ends with exit code 0.
 	CloseOnClaudeExit bool `json:"closeOnClaudeExit,omitempty"`
 
@@ -130,7 +130,7 @@ func (s *Store) ClaudeCmd() string {
 	return s.cfg.ClaudeCommand
 }
 
-// CloseOnClaudeExit reports whether new Claude tabs close when Claude exits cleanly.
+// CloseOnClaudeExit reports whether new tabs (Claude and shell) close when they exit cleanly.
 func (s *Store) CloseOnClaudeExit() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,10 +176,38 @@ func LoadStore(dataDir string) (*Store, error) {
 func (s *Store) Update(fn func(c *Config) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := fn(&s.cfg); err != nil {
+	next := s.cfg.clone()
+	if err := fn(&next); err != nil {
 		return err
 	}
-	return s.saveLocked()
+	prev := s.cfg
+	s.cfg = next
+	if err := s.saveLocked(); err != nil {
+		s.cfg = prev
+		return err
+	}
+	return nil
+}
+
+// clone returns a deep copy so a failed update cannot leak into the live config.
+func (c Config) clone() Config {
+	n := c
+	if c.Projects != nil {
+		n.Projects = append([]Project{}, c.Projects...)
+	}
+	if c.Groups != nil {
+		n.Groups = append([]Group{}, c.Groups...)
+	}
+	if c.Workspace != nil {
+		n.Workspace = append([]WorkspaceEntry{}, c.Workspace...)
+	}
+	if c.QuickActions != nil {
+		n.QuickActions = make([]QuickAction, len(c.QuickActions))
+		for i, a := range c.QuickActions {
+			n.QuickActions[i] = QuickAction{Name: a.Name, Steps: append([]string(nil), a.Steps...)}
+		}
+	}
+	return n
 }
 
 // View runs fn under the lock without saving.

@@ -282,6 +282,8 @@ func TestParseProxyKey(t *testing.T) {
 
 func TestWhoamiSendsDeviceID(t *testing.T) {
 	dir := t.TempDir()
+	// deviceIDPath reads LOCALAPPDATA on Windows; os.UserConfigDir reads
+	// XDG_CONFIG_HOME (Unix) or HOME (Darwin: $HOME/Library/Application Support).
 	t.Setenv("LOCALAPPDATA", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("HOME", dir)

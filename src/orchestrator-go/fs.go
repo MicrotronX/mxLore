@@ -34,17 +34,13 @@ func looksLikeProject(dir string) bool {
 	return false
 }
 
-// handleFsList lists sub-folders of ?path= (read-only). An empty path lists the drives.
+// handleFsList lists sub-folders of ?path= (read-only). An empty path lists the
+// roots (drives on Windows, "/" and the home folder elsewhere).
 func (s *Server) handleFsList(w http.ResponseWriter, r *http.Request) {
 	p := strings.TrimSpace(r.URL.Query().Get("path"))
 	out := dirListing{Dirs: []dirEntry{}}
 	if p == "" {
-		for c := 'A'; c <= 'Z'; c++ {
-			d := string(c) + `:\`
-			if st, err := os.Stat(d); err == nil && st.IsDir() {
-				out.Dirs = append(out.Dirs, dirEntry{Name: string(c) + ":", Path: d})
-			}
-		}
+		out.Dirs = append(out.Dirs, fsRoots()...)
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
@@ -64,7 +60,7 @@ func (s *Server) handleFsList(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, e := range ents {
 		name := e.Name()
-		if !e.IsDir() || strings.HasPrefix(name, "$") || strings.HasPrefix(name, ".") {
+		if !isDirEntry(p, e) || hideDirName(name) {
 			continue
 		}
 		if len(out.Dirs) == maxDirEntries {

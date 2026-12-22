@@ -34,6 +34,10 @@ function ResolveProxyExePath: string;
 // Shared with Admin orchestrator download (mx.Admin.Server).
 function ResolveOrchestratorExePath: string;
 
+// Resolves <ExeDir>\orchestrator\darwin\mxLoreOrchestrator (macOS arm64 build),
+// '' if missing. Served at /api/download/orchestrator/darwin-arm64.
+function ResolveOrchestratorDarwinArm64Path: string;
+
 // Files delivered next to the orchestrator EXE (Microsoft ConPTY + its MIT
 // notice). Without conpty.dll + OpenConsole.exe the EXE silently falls back to
 // the Windows ConPTY, which drops OSC 7501 (BR#20417).
@@ -94,6 +98,14 @@ function ResolveOrchestratorExePath: string;
 begin
   Result := ExtractFilePath(ParamStr(0)) + 'orchestrator' + PathDelim +
     'mxLoreOrchestrator.exe';
+  if not FileExists(Result) then
+    Result := '';
+end;
+
+function ResolveOrchestratorDarwinArm64Path: string;
+begin
+  Result := ExtractFilePath(ParamStr(0)) + 'orchestrator' + PathDelim +
+    'darwin' + PathDelim + 'mxLoreOrchestrator';
   if not FileExists(Result) then
     Result := '';
 end;
@@ -284,6 +296,14 @@ begin
             if FSha <> '' then
               OrchFiles.AddPair(N, FSha);
           end;
+        end;
+        // macOS arm64 build, same admin switch; omitted when the file is missing.
+        var OrchDarwinSha := GetFileSha256(ResolveOrchestratorDarwinArm64Path);
+        if OrchDarwinSha <> '' then
+        begin
+          Data.AddPair('orchestrator_download_url_darwin_arm64',
+            BuildDownloadUrl(ExtAdminUrl, '/api/download/orchestrator/darwin-arm64'));
+          Data.AddPair('orchestrator_sha256_darwin_arm64', OrchDarwinSha);
         end;
       end;
     end;

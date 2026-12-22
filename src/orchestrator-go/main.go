@@ -19,8 +19,6 @@ import (
 	"time"
 
 	"github.com/pquerna/otp/totp"
-
-	"mxloreorchestrator/internal/conpty"
 )
 
 //go:embed all:www
@@ -29,7 +27,7 @@ var wwwFS embed.FS
 // defaultDataDir keeps private data (keys, certificate, sessions) out of the
 // install directory, which may sit inside a repository checkout.
 func defaultDataDir() string {
-	if d, err := os.UserCacheDir(); err == nil { // %LOCALAPPDATA% on Windows
+	if d, err := osDataDir(); err == nil {
 		return filepath.Join(d, "mxLoreOrchestrator")
 	}
 	exe, err := os.Executable()
@@ -40,7 +38,7 @@ func defaultDataDir() string {
 }
 
 func main() {
-	dataDir := flag.String("data", "", "data directory (default: %LOCALAPPDATA%\\mxLoreOrchestrator)")
+	dataDir := flag.String("data", "", dataDirHelp)
 	listen := flag.String("listen", "", "listen address, e.g. 127.0.0.1:8443 (persisted)")
 	recovery := flag.Bool("recovery", false, "print a one-time recovery key that signs in until this process exits")
 	enable2FA := flag.Bool("enable-2fa", false, "generate a TOTP secret and print the otpauth:// URI")
@@ -182,7 +180,7 @@ func main() {
 		httpSrv.Shutdown(ctx)
 	}()
 
-	log.Printf("mxLoreOrchestrator listening on https://%s (data: %s, console: %s)", addr, dir, conpty.Mode)
+	log.Printf("mxLoreOrchestrator listening on https://%s (data: %s, console: %s)", addr, dir, consoleMode())
 	if err := httpSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

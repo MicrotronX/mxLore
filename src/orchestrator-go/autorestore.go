@@ -2,17 +2,9 @@ package main
 
 import (
 	"time"
-
-	"golang.org/x/sys/windows"
 )
 
-var procGetTickCount64 = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetTickCount64")
-
-// bootTime is when Windows last started.
-func bootTime() time.Time {
-	ms, _, _ := procGetTickCount64.Call()
-	return time.Now().Add(-time.Duration(ms) * time.Millisecond)
-}
+// bootTime (boottime_<os>.go) is when the OS last started.
 
 // autoRestore reopens the workspace at startup if the previous run ended with a
 // clean fast-close. The marker is cleared first, so a crash right after the
@@ -26,7 +18,7 @@ func (s *Server) autoRestore(logf func(string, ...any)) {
 		return nil
 	})
 	if marker == "" {
-		logf("auto-restore: skipped, previous run did not shut down cleanly")
+		logf("auto-restore: skipped, no clean-shutdown marker (first start, or previous run did not end with a clean shutdown)")
 		return
 	}
 	if !on {
@@ -38,7 +30,7 @@ func (s *Server) autoRestore(logf func(string, ...any)) {
 		return
 	}
 	if bootTime().After(at) && !afterReboot {
-		logf("auto-restore: skipped after a Windows restart (enable in settings)")
+		logf("auto-restore: skipped after a system restart (enable in settings)")
 		return
 	}
 	opened, skipped := s.restoreWorkspace()
