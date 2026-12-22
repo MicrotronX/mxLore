@@ -27,6 +27,36 @@ function HandleSkillDelete(const AParams: TJSONObject;
 
 implementation
 
+uses
+  System.Hash, mx.Tool.Write;
+
+const
+  // Column widths of skill_findings
+  CONTEXT_HASH_MAX = 64;
+  FINDING_UID_MAX = 128;
+  FILE_PATH_MAX = 500;
+
+// ---------------------------------------------------------------------------
+// Helper: Fit a dedup key into its column. Callers pass readable keys such as
+// '<file>:<line>'. Cutting the end would drop the line number and turn different
+// findings into duplicates, so long keys keep a readable start plus the MD5 of
+// the full key. Same input gives the same key, dedup keeps working.
+// ---------------------------------------------------------------------------
+function FitKey(const AKey: string; AMaxLen: Integer): string;
+var
+  Hash: string;
+  KeepLen: Integer;
+begin
+  if Length(AKey) <= AMaxLen then
+    Exit(AKey);
+  Hash := THashMD5.GetHashString(AKey);
+  KeepLen := AMaxLen - Length(Hash) - 1;
+  // Never cut a surrogate pair in half
+  if (KeepLen > 0) and (AKey[KeepLen] >= #$D800) and (AKey[KeepLen] <= #$DBFF) then
+    Dec(KeepLen);
+  Result := Copy(AKey, 1, KeepLen) + '~' + Hash;
+end;
+
 // ---------------------------------------------------------------------------
 // Helper: Resolve project slug to ID
 // ---------------------------------------------------------------------------
@@ -87,11 +117,11 @@ begin
   RuleId := AParams.GetValue<string>('rule_id', '');
   ProjectSlug := AParams.GetValue<string>('project', '');
   SevStr := AParams.GetValue<string>('severity', 'info');
-  Title := AParams.GetValue<string>('title', '');
+  Title := ClampTitle(AParams.GetValue<string>('title', ''));
   Details := AParams.GetValue<string>('details', '');
-  FilePath := AParams.GetValue<string>('file_path', '');
+  FilePath := ClampVarchar(AParams.GetValue<string>('file_path', ''), FILE_PATH_MAX);
   LineNum := AParams.GetValue<Integer>('line_number', 0);
-  CtxHash := AParams.GetValue<string>('context_hash', '');
+  CtxHash := FitKey(AParams.GetValue<string>('context_hash', ''), CONTEXT_HASH_MAX);
 
   if SkillName = '' then
     raise EMxError.Create('INVALID_PARAM', 'skill is required');
@@ -107,7 +137,8 @@ begin
   if not AContext.AccessControl.CheckProject(ProjectId, alReadWrite) then
     raise EMxAccessDenied.Create(ProjectSlug, alReadWrite);
 
-  Uid := TMxSkillEvolutionData.GenerateUid(SkillName, RuleId, CtxHash);
+  Uid := FitKey(TMxSkillEvolutionData.GenerateUid(SkillName, RuleId, CtxHash),
+    FINDING_UID_MAX);
 
   // Dedup: return existing UID if already recorded
   if TMxSkillEvolutionData.FindingExists(AContext, Uid) then
