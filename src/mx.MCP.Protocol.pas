@@ -7,7 +7,6 @@ uses
   mx.MCP.Schema, mx.Types, mx.Errors, mx.Data.Pool;
 
 const
-  MCP_PROTOCOL_VERSION = '2024-11-05';
   MCP_SERVER_NAME = 'mxLore';
   MCP_SERVER_VERSION = MXAI_VERSION;
 
@@ -31,7 +30,9 @@ type
     FRegistry: TMxMcpRegistry;
     FPool: TMxConnectionPool;
     FLogger: IMxLogger;
-    function HandleInitialize: TJSONObject;
+    function HandleInitialize(const AParams: TJSONObject): TJSONObject;
+    procedure LogInitializeClient(const AParams: TJSONObject;
+      const AAnswered: string);
     function HandleToolsList: TJSONObject;
     function HandleToolsCall(const AParams: TJSONObject): string;
   public
@@ -47,6 +48,8 @@ type
       const ARawJson: string): string;
     class function FormatError(const AId: TJSONValue; ACode: Integer;
       const AMessage: string): string;
+    /// True when AVersion is one of MXAI_PROTOCOL_VERSIONS.
+    class function IsSupportedVersion(const AVersion: string): Boolean;
     /// Process a parsed request, return JSON-RPC response string.
     /// Returns empty string for notifications (no response needed).
     function ProcessRequest(const ARequest: TMxJsonRpcRequest): string;
@@ -165,12 +168,78 @@ begin
   end;
 end;
 
-function TMxMcpProtocol.HandleInitialize: TJSONObject;
+class function TMxMcpProtocol.IsSupportedVersion(
+  const AVersion: string): Boolean;
+var
+  Version: string;
+begin
+  Result := False;
+  for Version in MXAI_PROTOCOL_VERSIONS do
+    if Version = AVersion then
+      Exit(True);
+end;
+
+// Logs which protocol version and client identity the client requested in
+// initialize, so version upgrades can be judged on measured data.
+// Values are client-controlled: control characters stripped, length capped.
+procedure TMxMcpProtocol.LogInitializeClient(const AParams: TJSONObject;
+  const AAnswered: string);
+
+  function Clean(const S: string): string;
+  var
+    I: Integer;
+  begin
+    Result := Copy(S, 1, 200);
+    for I := 1 to Length(Result) do
+      if Result[I] < ' ' then
+        Result[I] := ' ';
+  end;
+
+var
+  ReqVersion, ClientInfo: string;
+  V: TJSONValue;
+begin
+  // Diagnostics only: a malformed client payload must never fail initialize.
+  try
+    ReqVersion := '-';
+    ClientInfo := '-';
+    if AParams <> nil then
+    begin
+      V := AParams.GetValue('protocolVersion');
+      if V <> nil then
+        ReqVersion := V.Value;
+      V := AParams.GetValue('clientInfo');
+      if V <> nil then
+        ClientInfo := V.ToJSON;
+    end;
+    FLogger.Log(mlInfo, 'MCP initialize: requested=' + Clean(ReqVersion) +
+      ' answered=' + AAnswered + ' client=' + Clean(ClientInfo));
+  except
+    on E: Exception do
+      FLogger.Log(mlDebug, 'MCP initialize log skipped: ' + E.Message);
+  end;
+end;
+
+// Version negotiation (MCP lifecycle): a supported requested version is
+// answered as is, anything else (unknown, missing, wrong type) with the latest.
+function TMxMcpProtocol.HandleInitialize(
+  const AParams: TJSONObject): TJSONObject;
 var
   ServerInfo, Capabilities, ToolsCap: TJSONObject;
+  Requested: TJSONValue;
+  Answered: string;
 begin
+  Answered := MXAI_PROTOCOL_LATEST;
+  if AParams <> nil then
+  begin
+    Requested := AParams.GetValue('protocolVersion');
+    if (Requested is TJSONString) and IsSupportedVersion(Requested.Value) then
+      Answered := Requested.Value;
+  end;
+  LogInitializeClient(AParams, Answered);
+
   Result := TJSONObject.Create;
-  Result.AddPair('protocolVersion', MCP_PROTOCOL_VERSION);
+  Result.AddPair('protocolVersion', Answered);
 
   ServerInfo := TJSONObject.Create;
   ServerInfo.AddPair('name', MCP_SERVER_NAME);
@@ -319,7 +388,9 @@ begin
   end;
 
   // Wrap in MCP tools/call response format:
-  // { content: [{ type: "text", text: "<json>" }] }
+  // { content: [{ type: "text", text: "<json>" }], isError: true }
+  // isError only on failure: the client then hands the text to the model as a
+  // tool error instead of a normal result.
   ContentItem := TJSONObject.Create;
   ContentItem.AddPair('type', 'text');
   ContentItem.AddPair('text', ResultText);
@@ -330,6 +401,8 @@ begin
   ResultObj := TJSONObject.Create;
   try
     ResultObj.AddPair('content', Content);
+    if IsError then
+      ResultObj.AddPair('isError', TJSONTrue.Create);
     Result := ResultObj.ToJSON;
   finally
     ResultObj.Free;
@@ -357,7 +430,17 @@ begin
   try
     if ARequest.Method = 'initialize' then
     begin
-      InitResult := HandleInitialize;
+      InitResult := HandleInitialize(ARequest.Params);
+      try
+        Result := FormatResult(ARequest.Id, InitResult);
+      finally
+        InitResult.Free;
+      end;
+    end
+    else if ARequest.Method = 'ping' then
+    begin
+      // MCP ping: empty result object
+      InitResult := TJSONObject.Create;
       try
         Result := FormatResult(ARequest.Id, InitResult);
       finally

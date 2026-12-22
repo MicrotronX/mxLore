@@ -283,13 +283,19 @@ end;
 
 class procedure TMxToolRegistry.RegisterAll(ARegistry: TMxMcpRegistry);
 begin
+  // ReadsOnly / Writes(destructive, idempotent, openWorld) = MCP annotations
+  // (FR#24614), taken from what each handler does. Access logging and read
+  // counters do not make a tool a writer (same rule as "safe" in RFC 9110 9.2.1).
+  // In doubt: Writes(True, False).
   // ---- READ TOOLS ----
   ARegistry
     .Add('mx_ping', HandlePing)
+    .ReadsOnly
     .Desc('Server status, DB connection, version');
 
   ARegistry
     .Add('mx_briefing', HandleBriefing)
+    .ReadsOnly
     .Desc('Project briefing with relevance-scored documents')
     .Param('project', mptString, True, 'Project slug')
     .Param('token_budget', mptInteger, False, 'Max tokens (def 1500)')
@@ -300,6 +306,7 @@ begin
 
   ARegistry
     .Add('mx_search', HandleSearch)
+    .ReadsOnly
     .AlwaysLoad
     .Desc('Full-text search across documents. Also replaces mx_list_notes (use doc_type+tag filter).')
     .Param('query', mptString, False, 'Search query (optional when using project/doc_type/tag/status/since filters; project alone lists everything in it)')
@@ -317,6 +324,7 @@ begin
 
   ARegistry
     .Add('mx_detail', HandleDetail)
+    .ReadsOnly
     .AlwaysLoad
     .Desc('Full document content (L3) with tags and relations')
     .Param('doc_id', mptInteger, True, 'Document ID')
@@ -325,6 +333,7 @@ begin
 
   ARegistry
     .Add('mx_batch_detail', HandleBatchDetail)
+    .ReadsOnly
     .Desc('Multiple documents in one call (max 10)')
     .Param('doc_ids', mptArray, True, 'Array of document IDs')
     .Param('level', mptString, False, 'Detail level: full (default) or summary (no content)')
@@ -332,6 +341,7 @@ begin
 
   ARegistry
     .Add('mx_doc_revisions', HandleDocRevisions)
+    .ReadsOnly
     .Desc('List revisions of a document from doc_revisions (previews only). ACL: dev must have read access to document project.')
     .Param('doc_id', mptInteger, True, 'Document ID')
     .Param('limit', mptInteger, False, 'Max revisions 1-100 (def 20)')
@@ -339,6 +349,7 @@ begin
 
   ARegistry
     .Add('mx_get_revision', HandleGetRevision)
+    .ReadsOnly
     .Desc('Fetch full body of a specific revision. ACL: dev must have read access to document project.')
     .Param('doc_id', mptInteger, True, 'Document ID')
     .Param('revision', mptInteger, True, 'Revision number (1-based)')
@@ -347,6 +358,7 @@ begin
   // ---- WRITE TOOLS ----
   ARegistry
     .Add('mx_init_project', HandleInitProject)
+    .Writes(True, True)
     .Desc('Register a new project')
     .Param('slug', mptString, True, 'Project slug (a-z, 0-9, hyphens)')
     .Param('project_name', mptString, True, 'Project name')
@@ -355,6 +367,7 @@ begin
 
   ARegistry
     .Add('mx_archive_project', HandleArchiveProject)
+    .Writes(True, True)
     .Desc('Soft-archive a project (is_active=0, documents preserved, hidden from listings/search) or restore it. Reversible; no hard delete. ACL: admin only.')
     .Param('project', mptString, True, 'Project slug')
     .Param('confirm', mptString, True, 'Must exactly match the project slug (typo guard)')
@@ -362,6 +375,7 @@ begin
 
   ARegistry
     .Add('mx_create_doc', HandleCreateDoc)
+    .Writes(False, False)
     .Desc('Create a new document with initial revision. Also replaces mx_create_note.')
     .Param('project', mptString, True, 'Project slug')
     .Param('doc_type', mptString, True, 'Type: ' + AllowedDocTypesList +  // GH#11/#17 SSoT, no drift
@@ -377,6 +391,7 @@ begin
 
   ARegistry
     .Add('mx_update_doc', HandleUpdateDoc)
+    .Writes(True, False)
     .Desc('Update a document (with optimistic locking and revision tracking)')
     .Param('doc_id', mptInteger, True, 'Document ID')
     .Param('title', mptString, False, 'New title')
@@ -396,23 +411,27 @@ begin
 
   ARegistry
     .Add('mx_delete_doc', HandleDeleteDoc)
+    .Writes(True, True)
     .Desc('Soft-delete a document')
     .Param('doc_id', mptInteger, True, 'Document ID');
 
   ARegistry
     .Add('mx_add_tags', HandleAddTags)
+    .Writes(False, True)
     .Desc('Add tags to a document')
     .Param('doc_id', mptInteger, True, 'Document ID')
     .Param('tags', mptArray, True, 'Tags to add');
 
   ARegistry
     .Add('mx_remove_tags', HandleRemoveTags)
+    .Writes(True, True)
     .Desc('Remove tags from a document')
     .Param('doc_id', mptInteger, True, 'Document ID')
     .Param('tags', mptArray, True, 'Tags to remove');
 
   ARegistry
     .Add('mx_add_relation', HandleAddRelation)
+    .Writes(False, True)
     .Desc('Create a relation between documents')
     .Param('source_doc_id', mptInteger, True, 'Source doc ID')
     .Param('target_doc_id', mptInteger, True, 'Target doc ID')
@@ -420,6 +439,7 @@ begin
 
   ARegistry
     .Add('mx_remove_relation', HandleRemoveRelation)
+    .Writes(True, True)
     .Desc('Remove a document relation')
     .Param('relation_id', mptInteger, True, 'Relation ID (returned by mx_add_relation and in mx_detail relations[])');
 
@@ -427,17 +447,20 @@ begin
 
   ARegistry
     .Add('mx_batch_create', HandleBatchCreate)
+    .Writes(False, False)
     .Desc('Batch-create documents (single transaction). Item fields: project, doc_type, title, content, status (def: draft), tags[]')
     .Param('items', mptString, True, 'JSON array of doc objects');
 
   ARegistry
     .Add('mx_batch_update', HandleBatchUpdate)
+    .Writes(True, False)
     .Desc('Batch-update documents (single transaction). Item fields: doc_id (req), content, status, summary_l1, summary_l2, change_reason, changed_by. Summaries are preserved if not given.')
     .Param('items', mptString, True, 'JSON array of update objects');
 
   // ---- SESSION TOOLS ----
   ARegistry
     .Add('mx_session_start', HandleSessionStart)
+    .Writes(False, False)
     .AlwaysLoad
     .Desc('Start session — returns briefing+workflows+notes in one call')
     .Param('project', mptString, True, 'Project slug')
@@ -450,6 +473,7 @@ begin
 
   ARegistry
     .Add('mx_session_delta', HandleSessionDelta)
+    .ReadsOnly
     .Desc('Docs changed since session boundary (metadata only — no summary/content)')
     .Param('project', mptString, True, 'Project slug')
     .Param('session_id', mptInteger, False, 'Caller session ID — uses its started_at as cutoff')
@@ -458,6 +482,7 @@ begin
 
   ARegistry
     .Add('mx_fetch', HandleFetch)
+    .Writes(True, False, True)
     .Desc('HTTP GET/POST filtered by [Fetch] AllowedCallers (caller whitelist, not URL whitelist). Body capped at 50 KB. Header whitelist enforced.')
     .Param('url', mptString, True, 'Full URL (http/https only)')
     .Param('caller_id', mptString, True, 'Self-declared caller identity, must be in [Fetch] AllowedCallers INI list')
@@ -474,6 +499,7 @@ begin
   // depth recursion-guard). General note creation stays in mx_create_doc.
   ARegistry
     .Add('mx_create_note', HandleCreateNote)
+    .Writes(False, False)
     .Desc('REVIEW-COMMENTS ONLY. Short inline review feedback on existing docs (max 8000 chars hard / 2000 soft, requires review-* tag + parent_doc_id, depth limit 10). NOT for impl-logs / session-notes / specs / plans — use mx_create_doc(doc_type=note) instead (no size limit). alComment ACL floor.')
     .Param('project', mptString, True, 'Project slug')
     .Param('parent_doc_id', mptInteger, True, 'Parent document (spec/plan/decision/note) the review attaches to — must be same project')
@@ -488,6 +514,7 @@ begin
   //   else             -> rejected (edit_window_expired, suggest mx_create_note reply)
   ARegistry
     .Add('mx_update_note', HandleUpdateNote)
+    .Writes(True, False)
     .Desc('REVIEW-COMMENTS ONLY. Update a review-note within Edit-Window (60min author / 24h admin / 24h hard-lock; body max 8000 chars hard / 2000 soft). NOT for impl-logs / session-notes / specs — for larger or non-review content use mx_create_doc(doc_type=note) instead (no size limit). doc_type=note only. Allowed fields: title, body/content, tags. Each edit creates a doc_revisions row.')
     .Param('doc_id', mptInteger, True, 'ID of the note to update')
     .Param('title', mptString, False, 'New title (optional)')
@@ -501,6 +528,7 @@ begin
   // Self-revoke only — admins use /admin/api/keys/:id/revoke (forensic IP+UA).
   ARegistry
     .Add('mx_key_revoke', HandleKeyRevoke)
+    .Writes(True, True)
     .Desc('Revoke your own API key (self-service). Omit key_id to revoke the current session key. Admin cross-dev revocation goes through the admin-UI endpoint.')
     .Param('key_id', mptInteger, False, 'Target key ID (must be owned by caller); omit to revoke current auth key')
     .Param('reason', mptString, False, 'Free-text revocation reason (max 255 chars)');
@@ -508,6 +536,7 @@ begin
   // ---- ENV TOOLS ----
   ARegistry
     .Add('mx_set_env', HandleSetEnv)
+    .Writes(True, True)
     .Desc('Set env value by key')
     .Param('key', mptString, True, 'Key name')
     .Param('env_value', mptString, True, 'Value')
@@ -515,12 +544,14 @@ begin
 
   ARegistry
     .Add('mx_get_env', HandleGetEnv)
+    .ReadsOnly
     .Desc('Get env value by key. Without key: key names only (has_value, value_length), never values')
     .Param('key', mptString, False, 'Key to look up (required to receive a value)')
     .Param('project', mptString, False, 'Project slug (list: this project + _global; omitted: all projects)');
 
   ARegistry
     .Add('mx_delete_env', HandleDeleteEnv)
+    .Writes(True, True)
     .Desc('Delete an env value')
     .Param('key', mptString, True, 'Key to delete')
     .Param('project', mptString, False, 'Project slug');
@@ -530,6 +561,7 @@ begin
   // ---- MIGRATE TOOLS ----
   ARegistry
     .Add('mx_migrate_project', HandleMigrateProject)
+    .Writes(False, True)
     .Desc('Import docs/*.md into knowledge DB')
     .Param('project', mptString, True, 'Project slug')
     .Param('path', mptString, True, 'Path to docs/ (forward slashes)');
@@ -537,6 +569,7 @@ begin
   // ---- ONBOARD TOOLS ----
   ARegistry
     .Add('mx_onboard_developer', HandleOnboardDeveloper)
+    .ReadsOnly
     .Desc('Developer onboarding info (projects, skills, proxy)')
     .Param('scope', mptString, False, 'Filter: all (default), skills, reference, hooks, proxy, projects, mx_rules')
     .Param('skill_name', mptString, False, 'Return only this skill (e.g. mxSetup)');
@@ -544,6 +577,7 @@ begin
   // ---- TRACE TOOLS ----
   ARegistry
     .Add('mx_decision_trace', HandleDecisionTrace)
+    .ReadsOnly
     .Desc('Traverse decision chains (BFS)')
     .Param('doc_id', mptInteger, True, 'Decision doc ID')
     .Param('max_depth', mptInteger, False, 'Max depth (def 5, max 10)');
@@ -551,6 +585,7 @@ begin
   // ---- PROJECT RELATION TOOLS ----
   ARegistry
     .Add('mx_add_project_relation', HandleAddProjectRelation)
+    .Writes(False, True)
     .Desc('Create a project relation')
     .Param('source_project', mptString, True, 'Source slug')
     .Param('target_project', mptString, True, 'Target slug')
@@ -558,6 +593,7 @@ begin
 
   ARegistry
     .Add('mx_remove_project_relation', HandleRemoveProjectRelation)
+    .Writes(True, True)
     .Desc('Remove a project relation')
     .Param('source_project', mptString, True, 'Source slug')
     .Param('target_project', mptString, True, 'Target slug')
@@ -566,6 +602,7 @@ begin
   // ---- AGENT COMMUNICATION TOOLS ----
   ARegistry
     .Add('mx_agent_send', HandleAgentSend)
+    .Writes(False, False)
     .Desc('Send message to another project agent, a specific developer, or one instance of a developer')
     .Param('project', mptString, True, 'Sender project slug')
     .Param('target_project', mptString, True, 'Target project slug')
@@ -579,12 +616,14 @@ begin
 
   ARegistry
     .Add('mx_agent_inbox', HandleAgentInbox)
+    .Writes(True, True)
     .Desc('Get pending messages for a project (filtered by current developer and instance; messages addressed to another instance are not returned and cannot be acked)')
     .Param('project', mptString, True, 'Project slug')
     .Param('limit', mptInteger, False, 'Max messages (def 20, max 50)');
 
   ARegistry
     .Add('mx_agent_ack', HandleAgentAck)
+    .Writes(True, True)
     .Desc('Acknowledge messages (mark read/archived)')
     .Param('project', mptString, True, 'Project slug (ownership check)')
     .Param('message_ids', mptArray, True, 'Array of message IDs')
@@ -592,6 +631,7 @@ begin
 
   ARegistry
     .Add('mx_agent_peers', HandleAgentPeers)
+    .ReadsOnly
     .Desc('Active peer sessions: cross-project (via relations), same-project (multi-dev), or all')
     .Param('project', mptString, True, 'Project slug')
     .Param('scope', mptString, False, 'cross (def, related projects) | same (same project) | all')
@@ -601,6 +641,7 @@ begin
   // ---- SKILL EVOLUTION TOOLS ----
   ARegistry
     .Add('mx_skill_manage', HandleSkillManage)
+    .Writes(True, False)
     .Desc('Unified skill management: record findings, tune rules, rollback params, delete skill data')
     .Param('action', mptString, True, 'record_finding, tune, rollback, delete_skill')
     .Param('skill', mptString, True, 'Skill name (e.g. mxBugChecker)')
@@ -622,6 +663,7 @@ begin
 
   ARegistry
     .Add('mx_skill_feedback', HandleSkillFeedback)
+    .Writes(True, True)
     .Desc('Submit user reaction to a skill finding. Single mode: finding_uid required. Batch mode: project instead of finding_uid to dismiss all pending findings')
     .Param('finding_uid', mptString, False, 'Finding UID (single mode)')
     .Param('project', mptString, False, 'Project slug (batch mode: dismiss all pending)')
@@ -629,6 +671,7 @@ begin
 
   ARegistry
     .Add('mx_skill_metrics', HandleSkillMetrics)
+    .ReadsOnly
     .Desc('Get precision/FP-rate metrics per skill and rule')
     .Param('skill', mptString, True, 'Skill name (e.g. mxBugChecker)')
     .Param('project', mptString, True, 'Project slug')
@@ -637,6 +680,7 @@ begin
 
   ARegistry
     .Add('mx_skill_findings_list', HandleSkillFindingsList)
+    .ReadsOnly
     .Desc('List individual skill findings with details. Filter by skill, rule, status.')
     .Param('project', mptString, True, 'Project slug')
     .Param('skill', mptString, False, 'Filter by skill name (e.g. mxBugChecker)')
@@ -647,6 +691,7 @@ begin
   // ---- RECALL (Institutional Memory, Spec#1198) ----
   ARegistry
     .Add('mx_recall', HandleRecall)
+    .Writes(False, False)
     .Desc('Recall relevant project knowledge (lessons, findings, pitfalls) before acting. Returns prioritized context with gate level.')
     .Param('query', mptString, False, 'Search query: filename, function name, pattern or free text')
     .Param('project', mptString, True, 'Project slug')
@@ -657,6 +702,7 @@ begin
 
   ARegistry
     .Add('mx_recall_outcome', HandleRecallOutcome)
+    .Writes(True, False)
     .Desc('Update outcome of a recall invocation (B6.7)')
     .Param('recall_id', mptInteger, True, 'Recall log ID')
     .Param('outcome', mptString, True, 'shown, acknowledged, edited_after_recall, applied, candidate_success, no_edit_followed, overridden, potential_violation, violation')
@@ -665,6 +711,7 @@ begin
   // ---- GRAPH TOOLS ----
   ARegistry
     .Add('mx_graph_link', HandleGraphLink)
+    .Writes(False, True)
     .Desc('Create/find graph nodes and link them with a typed edge')
     .Param('project', mptString, True, 'Project slug')
     .Param('source_type', mptString, True, 'Node type: file, function, pattern, lesson, doc, module')
@@ -676,6 +723,7 @@ begin
 
   ARegistry
     .Add('mx_graph_query', HandleGraphQuery)
+    .ReadsOnly
     .Desc('Query knowledge graph: find nodes and traverse edges')
     .Param('project', mptString, True, 'Project slug')
     .Param('node_type', mptString, False, 'Filter by node type')
@@ -688,10 +736,12 @@ begin
   // ---- AI BATCH TOOLS ----
   ARegistry
     .Add('mx_ai_batch_pending', HandleAIBatchPending)
+    .ReadsOnly
     .Desc('Get pending AI work items (docs without summaries/tags)');
 
   ARegistry
     .Add('mx_ai_batch_log', HandleAIBatchLog)
+    .Writes(False, False)
     .Desc('Log AI batch job result (called by claude.exe after processing each doc)')
     .Param('job_type', mptString, True, 'summary, tagging, health_auto_notes, etc.')
     .Param('doc_id', mptInteger, True, 'Processed document ID')

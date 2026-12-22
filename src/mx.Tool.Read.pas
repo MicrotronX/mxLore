@@ -228,7 +228,7 @@ begin
     Data.AddPair('server', 'mxLore');
     Data.AddPair('version', MXAI_VERSION);
     Data.AddPair('build', TJSONNumber.Create(MXAI_BUILD));
-    Data.AddPair('protocol', MXAI_PROTOCOL);
+    Data.AddPair('protocol', MXAI_PROTOCOL_LATEST);
     Data.AddPair('db_connected', TJSONBool.Create(DBOk));
     Data.AddPair('schema_version', SchemaVersion);
     if MXAI_SETUP_VERSION <> '' then

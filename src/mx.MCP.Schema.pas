@@ -23,10 +23,17 @@ type
     FHandler: TMxToolHandler;
     FParams: TList<TMxToolParam>;
     FAlwaysLoad: Boolean;
+    FHasHints: Boolean;
+    FReadOnlyHint: Boolean;
+    FDestructiveHint: Boolean;
+    FIdempotentHint: Boolean;
+    FOpenWorldHint: Boolean;
   public
     constructor Create(const AName: string; AHandler: TMxToolHandler);
     destructor Destroy; override;
     function ToJSON: TJSONObject;
+    procedure SetHints(AReadOnly, ADestructive, AIdempotent,
+      AOpenWorld: Boolean);
     property Name: string read FName;
     property Description: string read FDescription write FDescription;
     property Handler: TMxToolHandler read FHandler;
@@ -48,6 +55,12 @@ type
     function Param(const AName: string; AType: TMxParamType;
       ARequired: Boolean; const ADesc: string): TMxMcpRegistry;
     function AlwaysLoad: TMxMcpRegistry;
+    // Tool annotations (FR#24614). Exactly one of both per tool. They describe
+    // what the handler really does, not its ACL level: a tool that needs only
+    // read access can still write (e.g. mx_session_start).
+    function ReadsOnly(AOpenWorld: Boolean = False): TMxMcpRegistry;
+    function Writes(ADestructive, AIdempotent: Boolean;
+      AOpenWorld: Boolean = False): TMxMcpRegistry;
     // Query
     function FindHandler(const AName: string): TMxToolHandler;
     function ToToolListJSON: TJSONArray;
@@ -87,9 +100,19 @@ begin
   inherited;
 end;
 
+procedure TMxToolDef.SetHints(AReadOnly, ADestructive, AIdempotent,
+  AOpenWorld: Boolean);
+begin
+  FHasHints := True;
+  FReadOnlyHint := AReadOnly;
+  FDestructiveHint := ADestructive;
+  FIdempotentHint := AIdempotent;
+  FOpenWorldHint := AOpenWorld;
+end;
+
 function TMxToolDef.ToJSON: TJSONObject;
 var
-  Schema, Props, ParamObj: TJSONObject;
+  Schema, Props, ParamObj, Hints: TJSONObject;
   Req: TJSONArray;
   P: TMxToolParam;
 begin
@@ -123,6 +146,18 @@ begin
   Schema.AddPair('properties', Props);
   Schema.AddPair('required', Req);
   Result.AddPair('inputSchema', Schema);
+
+  // All four are always sent: destructiveHint and openWorldHint default to
+  // true when missing (MCP schema 2025-11-25, ToolAnnotations).
+  if FHasHints then
+  begin
+    Hints := TJSONObject.Create;
+    Hints.AddPair('readOnlyHint', TJSONBool.Create(FReadOnlyHint));
+    Hints.AddPair('destructiveHint', TJSONBool.Create(FDestructiveHint));
+    Hints.AddPair('idempotentHint', TJSONBool.Create(FIdempotentHint));
+    Hints.AddPair('openWorldHint', TJSONBool.Create(FOpenWorldHint));
+    Result.AddPair('annotations', Hints);
+  end;
 
   if FAlwaysLoad then
     Result.AddPair('_meta',
@@ -179,6 +214,21 @@ function TMxMcpRegistry.AlwaysLoad: TMxMcpRegistry;
 begin
   if Assigned(FCurrent) then
     FCurrent.AlwaysLoad := True;
+  Result := Self;
+end;
+
+function TMxMcpRegistry.ReadsOnly(AOpenWorld: Boolean): TMxMcpRegistry;
+begin
+  if Assigned(FCurrent) then
+    FCurrent.SetHints(True, False, True, AOpenWorld);
+  Result := Self;
+end;
+
+function TMxMcpRegistry.Writes(ADestructive, AIdempotent,
+  AOpenWorld: Boolean): TMxMcpRegistry;
+begin
+  if Assigned(FCurrent) then
+    FCurrent.SetHints(False, ADestructive, AIdempotent, AOpenWorld);
   Result := Self;
 end;
 

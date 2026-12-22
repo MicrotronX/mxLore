@@ -12,7 +12,7 @@ uses
   mx.Types, mx.Config, mx.Log, mx.Data.Pool, mx.Auth, mx.Errors,
   mx.MCP.Schema, mx.MCP.Protocol, mx.Logic.AccessControl,
   mx.Logic.AgentMessaging, mx.Logic.RateLimit,
-  mx.Logic.Settings, mx.Net.ClientIp;
+  mx.Logic.Settings, mx.Data.Settings, mx.Net.ClientIp;
 
 type
   TMxMcpApiModule = class(THttpServerModule)
@@ -25,6 +25,7 @@ type
     FSettings: TMxSettingsCache;     // not owned, freed by TMxMcpServer
     FWhoAmIFailLimit: TMxRateLimit;  // failed whoami validations per peer IP
     function TrustedProxies: string;
+    function OriginAllowed(const C: THttpServerContext): Boolean;
     procedure HandleAgentInboxGet(const C: THttpServerContext;
       const AProject: string);
     procedure HandleAgentAckGet(const C: THttpServerContext;
@@ -86,6 +87,45 @@ begin
     FSettings.Invalidate;
     Result := FSettings.Get('connect.trusted_proxies');
   end;
+end;
+
+// Spec#24612 Req 7+8: MCP requires validating the Origin header (DNS rebinding).
+// No Origin (every non-browser client) = allowed. connect.allowed_origins empty
+// = log only; filled = every Origin outside the list is refused.
+// Read straight from the DB, not through FSettings: a concurrent Invalidate can
+// make the cache return '' for a moment, which here would mean "not armed".
+function TMxMcpApiModule.OriginAllowed(const C: THttpServerContext): Boolean;
+var
+  Origin, LogOrigin, AllowedList, Entry: string;
+  I: Integer;
+begin
+  Origin := '';
+  C.Request.Headers.GetIfExists('Origin', Origin);
+  Origin := Trim(Origin);
+  if Origin = '' then
+    Exit(True);
+
+  // Client-controlled value: control characters stripped, length capped.
+  LogOrigin := Copy(Origin, 1, 200);
+  for I := 1 to Length(LogOrigin) do
+    if LogOrigin[I] < ' ' then
+      LogOrigin[I] := ' ';
+
+  AllowedList := Trim(TMxSettingsData.GetSetting(FPool.AcquireContext,
+    'connect.allowed_origins'));
+  if AllowedList = '' then
+  begin
+    FLogger.Log(mlInfo, 'MCP origin (not enforced): ' + LogOrigin);
+    Exit(True);
+  end;
+
+  for Entry in AllowedList.Split([',', ';', ' ', #9, #13, #10],
+    TStringSplitOptions.ExcludeEmpty) do
+    if SameText(Entry.TrimRight(['/']), Origin) then
+      Exit(True);
+
+  FLogger.Log(mlWarning, 'MCP origin refused: ' + LogOrigin);
+  Result := False;
 end;
 
 destructor TMxMcpApiModule.Destroy;
@@ -248,7 +288,7 @@ end;
 
 procedure TMxMcpApiModule.ProcessRequest(const C: THttpServerContext);
 var
-  AuthHeader, Body, ResponseJson: string;
+  AuthHeader, Body, ResponseJson, ProtocolHeader: string;
   AuthResult: TMxAuthResult;
   Bytes: TBytes;
   Request: TMxJsonRpcRequest;
@@ -256,6 +296,15 @@ var
   ResponseBytes: TBytes;
 begin
   try
+    // Before authentication and for every endpoint of this module
+    if not OriginAllowed(C) then
+    begin
+      C.Response.StatusCode := 403;
+      C.Response.Headers.SetValue('Content-Type', 'application/json');
+      C.Response.Close(TEncoding.UTF8.GetBytes('{"error":"Origin not allowed"}'));
+      Exit;
+    end;
+
     // FR#19103 - GET /api/whoami: read-only identity check for the key
     if SameText(C.Request.Uri.AbsolutePath, '/api/whoami') then
     begin
@@ -396,6 +445,24 @@ begin
     OwnedJson := nil;
     try
       Request := TMxMcpProtocol.ParseRequest(Body, OwnedJson);
+
+      // MCP-Protocol-Version: an unsupported value must be answered with 400.
+      // A missing header is fine (proxies up to 1.0.11 do not send it). The body
+      // is deliberately not a JSON-RPC error: clients of 2026-07-28 fall back to
+      // initialize only when they find none of that revision's error codes.
+      ProtocolHeader := '';
+      C.Request.Headers.GetIfExists('MCP-Protocol-Version', ProtocolHeader);
+      ProtocolHeader := Trim(ProtocolHeader);
+      if (ProtocolHeader <> '') and (Request.Method <> 'initialize')
+        and not TMxMcpProtocol.IsSupportedVersion(ProtocolHeader) then
+      begin
+        C.Response.StatusCode := 400;
+        C.Response.Headers.SetValue('Content-Type', 'application/json');
+        C.Response.Close(TEncoding.UTF8.GetBytes(
+          '{"error":"Unsupported MCP-Protocol-Version"}'));
+        Exit;
+      end;
+
       ResponseJson := FProtocol.ProcessRequest(Request);
     finally
       OwnedJson.Free;

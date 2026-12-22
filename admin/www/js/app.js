@@ -1246,6 +1246,7 @@ var App = (function () {
       $('#setting-external-mcp-url').value = map['connect.external_mcp_url'] || '';
       $('#setting-external-admin-url').value = map['connect.external_admin_url'] || '';
       $('#setting-trusted-proxies').value = map['connect.trusted_proxies'] || '';
+      $('#setting-allowed-origins').value = map['connect.allowed_origins'] || '';
 
       var hint = $('#setting-internal-host-hint');
       if (hint) {
@@ -1268,7 +1269,8 @@ var App = (function () {
       'connect.internal_host': $('#setting-internal-host').value.trim(),
       'connect.external_mcp_url': $('#setting-external-mcp-url').value.trim(),
       'connect.external_admin_url': $('#setting-external-admin-url').value.trim(),
-      'connect.trusted_proxies': $('#setting-trusted-proxies').value.trim()
+      'connect.trusted_proxies': $('#setting-trusted-proxies').value.trim(),
+      'connect.allowed_origins': $('#setting-allowed-origins').value.trim()
     };
     try {
       await Api.saveSettings(payload);

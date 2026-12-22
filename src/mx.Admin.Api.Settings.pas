@@ -238,7 +238,7 @@ begin
           // 200-OK JSON-RPC response as "alive and MCP-compatible".
           McpBody := TStringStream.Create(
             '{"jsonrpc":"2.0","method":"initialize","params":{' +
-            '"protocolVersion":"2024-11-05",' +
+            '"protocolVersion":"' + MXAI_PROTOCOL_LATEST + '",' +
             '"capabilities":{},' +
             '"clientInfo":{"name":"mxLore-admin-test","version":"1.0"}' +
             '},"id":1}', TEncoding.UTF8);
@@ -251,10 +251,11 @@ begin
             RespText := RespStream.DataString;
 
             // Parse response body as JSON.
-            // We accept three JSON shapes as "MCP-compatible":
+            // We accept four JSON shapes as "MCP-compatible":
             //   1. JSON-RPC envelope with 'jsonrpc' field  -> real MCP server
             //   2. JSON-RPC error object with auth hint    -> foreign MCP auth wall
-            //   3. Plain JSON with 'error' string containing auth hint -> mxLore auth wall
+            //   3. Plain JSON with 'error' string containing auth hint -> older mxLore
+            //   4. RFC 7807 problem+json with 'mxlore' object -> mxLore auth wall
             //
             // Note: ParseJSONValue returns the owning TJSONValue (may be object,
             // array, string, number, null, bool). We use soft 'is' checks, never
@@ -290,6 +291,11 @@ begin
                     end;
                   end;
                 end;
+
+                // Shape 4: mxLore problem+json (RFC 7807), marked by its own
+                // "mxlore" object: {"type":...,"status":401,"mxlore":{...}}
+                if RespJson.GetValue('mxlore') is TJSONObject then
+                  IsJsonAuthError := True;
 
                 // Check 'error' field — can be STRING (mxLore) or OBJECT (JSON-RPC error)
                 ErrorValue := RespJson.GetValue('error');

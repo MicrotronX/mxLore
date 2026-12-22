@@ -340,7 +340,12 @@ const
   //   + M3.7 Forensik + M3.8 active_prefix UNIQUE. M3.5 Rotation + M3.4 cadence
   //   + M3.9-M3.12 RFC7807/Degraded-Mode DEFERRED.
   MX_KEY_PREFIX = 'mxk_';
-  MXAI_PROTOCOL = '2025-11-25';
+  // Spec#24612: MCP protocol versions this server speaks. Only definition of
+  // the version list; 2025-03-26 is left out on purpose (it requires JSON-RPC
+  // batches, which the server does not process).
+  MXAI_PROTOCOL_LATEST = '2025-11-25';
+  MXAI_PROTOCOL_VERSIONS: array[0..2] of string =
+    (MXAI_PROTOCOL_LATEST, '2025-06-18', '2024-11-05');
   MXAI_SCHEMA_VERSION = '1.0.0';
   MXAI_CONNECTION_DEF = 'MXAI_KNOWLEDGE';
 
