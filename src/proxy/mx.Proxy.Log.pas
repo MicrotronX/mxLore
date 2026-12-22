@@ -63,11 +63,12 @@ begin
   if GLogPath = '' then Exit;
   Bytes := TEncoding.UTF8.GetBytes(Line + #13#10);
   if Length(Bytes) = 0 then Exit;
-  F := CreateFile(PChar(GLogPath), GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE,
+  // Append-only access: several proxies write to this file, and a separate seek
+  // to the end would let them overwrite each other's lines.
+  F := CreateFile(PChar(GLogPath), FILE_APPEND_DATA, FILE_SHARE_READ or FILE_SHARE_WRITE,
                   nil, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
   if F = INVALID_HANDLE_VALUE then Exit;
   try
-    SetFilePointer(F, 0, nil, FILE_END);
     WriteFile(F, Bytes[0], Length(Bytes), BytesWritten, nil);
     FlushFileBuffers(F);
   finally
@@ -80,8 +81,9 @@ var
   Stamp, Line: string;
 begin
   if not GLogInited then LogInit;
-  Stamp := FormatDateTime('hh:nn:ss.zzz', Now);
-  Line := Stamp + ' ' + S;
+  // Several proxies share one log file: the process id tells them apart.
+  Stamp := FormatDateTime('yyyy-mm-dd hh:nn:ss.zzz', Now);
+  Line := Stamp + ' [' + IntToStr(GetCurrentProcessId) + '] ' + S;
 
   // stderr write OUTSIDE the critsec. If CC is not draining stderr and the
   // pipe buffer fills, WriteLn blocks — we must not hold GLogLock while that

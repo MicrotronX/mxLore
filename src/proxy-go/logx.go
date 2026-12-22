@@ -33,8 +33,8 @@ func emitLine(s string) {
 	if logPath == "" {
 		return
 	}
-	stamp := time.Now().Format("15:04:05.000")
-	line := stamp + " " + s + "\n"
+	// Several proxies share one log file: the process id tells them apart.
+	line := fmt.Sprintf("%s [%d] %s\n", time.Now().Format("2006-01-02 15:04:05.000"), os.Getpid(), s)
 
 	logMu.Lock()
 	defer logMu.Unlock()

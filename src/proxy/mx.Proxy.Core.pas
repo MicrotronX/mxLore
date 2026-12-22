@@ -14,6 +14,7 @@ type
     FConfig: TMxProxyConfig;
     FLock: TCriticalSection;
     FSessionId: string;
+    FProtocolVersion: string; // negotiated MCP version, main thread only
     FShutdownRequested: Boolean;
     FAgentThread: TMxAgentPollThread;
     FProjectSlug: string;
@@ -33,6 +34,11 @@ implementation
 
 var
   GProxyInstance: TMxStdioProxy = nil;
+
+  // stdin read-ahead, shared by all ReadStdinLine calls (main thread only)
+  GStdinBuf: array[0..4095] of Byte;
+  GStdinPos: DWORD = 0;
+  GStdinLen: DWORD = 0;
 
 function ConsoleCtrlHandler(CtrlType: DWORD): BOOL; stdcall;
 begin
@@ -327,7 +333,9 @@ begin
     FConfig.ConnectionTimeout, FConfig.ReadTimeout);
   try
     HttpClient.SessionId := GetSessionId;
+    HttpClient.ProtocolVersion := FProtocolVersion;
     Responses := HttpClient.Forward(ALine, NewSessionId);
+    FProtocolVersion := HttpClient.ProtocolVersion;
 
     if NewSessionId <> '' then
       SetSessionId(NewSessionId)
@@ -359,21 +367,16 @@ end;
 // only returns 0 bytes when the peer actually closes the pipe.
 function ReadStdinLine(AHandle: THandle; out ALine: string): Boolean;
 var
-  Chunk: array[0..4095] of Byte;
   LineBytes: TBytes;
   LineLen: Integer;
-  I: Integer;
+  B: Byte;
   BytesRead: DWORD;
 
-  // Small per-call static scratch: we don't need leftover buffering across
-  // calls because Claude Code sends one JSON-RPC line then waits for the
-  // response; each line fits comfortably in 4 KB in practice.
-
-  procedure AppendByte(B: Byte);
+  procedure AppendByte(AByte: Byte);
   begin
     if LineLen >= Length(LineBytes) then
       SetLength(LineBytes, Length(LineBytes) * 2);
-    LineBytes[LineLen] := B;
+    LineBytes[LineLen] := AByte;
     Inc(LineLen);
   end;
 
@@ -383,20 +386,44 @@ begin
   ALine := '';
   while True do
   begin
-    if not ReadFile(AHandle, Chunk[0], SizeOf(Chunk), BytesRead, nil) then
+    // Refill only when the previous read is used up. Bytes after a line end
+    // stay in GStdinBuf for the next call: one pipe read can hold several
+    // requests (a client may write them together), and dropping the rest
+    // left those requests unanswered.
+    if GStdinPos >= GStdinLen then
     begin
-      Log('[run] ReadFile FAILED: err=' + IntToStr(GetLastError));
-      Exit(False);
+      if not ReadFile(AHandle, GStdinBuf[0], SizeOf(GStdinBuf), BytesRead, nil) then
+      begin
+        // A closed pipe is reported as ERROR_BROKEN_PIPE, not as 0 bytes: treat
+        // it as the normal end of input, so a last line without LF is kept.
+        if GetLastError <> ERROR_BROKEN_PIPE then
+        begin
+          Log('[run] ReadFile FAILED: err=' + IntToStr(GetLastError));
+          Exit(False);
+        end;
+        BytesRead := 0;
+      end;
+      if BytesRead = 0 then
+      begin
+        // True EOF — peer closed the pipe. A last line without its LF is still
+        // a request; the Go port handles it the same way.
+        Log('[run] ReadFile returned 0 bytes (stdin closed cleanly)');
+        if LineLen > 0 then
+        begin
+          SetLength(LineBytes, LineLen);
+          ALine := TEncoding.UTF8.GetString(LineBytes);
+          Exit(True);
+        end;
+        Exit(False);
+      end;
+      GStdinPos := 0;
+      GStdinLen := BytesRead;
     end;
-    if BytesRead = 0 then
+    while GStdinPos < GStdinLen do
     begin
-      // True EOF — peer closed the pipe
-      Log('[run] ReadFile returned 0 bytes (stdin closed cleanly)');
-      Exit(False);
-    end;
-    for I := 0 to Integer(BytesRead) - 1 do
-    begin
-      case Chunk[I] of
+      B := GStdinBuf[GStdinPos];
+      Inc(GStdinPos);
+      case B of
         10: // LF — end of line
           begin
             SetLength(LineBytes, LineLen);
@@ -405,7 +432,7 @@ begin
           end;
         13: ; // CR — skip (LF will follow in CRLF)
       else
-        AppendByte(Chunk[I]);
+        AppendByte(B);
       end;
     end;
   end;
@@ -444,8 +471,9 @@ begin
     except
       on E: Exception do
       begin
+        // Keep serving: the requests behind this one are still waiting, as in
+        // the Go port (safeHandle recovers and continues).
         Log('[run] EXCEPTION in HandleLine: ' + E.ClassName + ': ' + E.Message);
-        Break;
       end;
     end;
   end;
