@@ -8,6 +8,21 @@ uses
   mx.Types, mx.Data.Pool;
 
 type
+  // One active key row, copied out of the query so that the pooled connection
+  // is not needed while the key hash is computed.
+  TMxKeyRow = record
+    KeyId: Integer;
+    KeyName: string;
+    KeyHash: string;
+    Permissions: string;
+    KeyKind: string;
+    BoundDeviceId: string;
+    DeveloperId: Integer;
+    DeveloperName: string;
+    HasExpiry: Boolean;
+    ExpiresAt: TDateTime;
+  end;
+
   TMxAuthManager = class
   private
     FPool: TMxConnectionPool;
@@ -20,6 +35,7 @@ type
     function Logger(const ACtx: IMxDbContext): IMxLogger;
     function ShouldWarn(const AKey: string): Boolean;
     class function ComputeSHA256(const AKey: string): string; static;
+    function LoadKeysByPrefix(const APrefix: string): TArray<TMxKeyRow>;
     procedure UpgradeKeyHash(const ACtx: IMxDbContext; AKeyId: Integer;
       const ARawKey: string);
     procedure CheckDeviceBinding(const ACtx: IMxDbContext;
@@ -162,13 +178,64 @@ begin
        AResult.ProxyVersion]));
 end;
 
+// Reads the candidate rows only. The connection goes back to the pool when this
+// method returns, before the caller computes any hash.
+// M3.4 Grace-Period: accept keys that expired up to 24h ago (ValidateKey
+// downgrades them to read-only). M3.6+M3.8: exclude revoked keys (revoked_at IS
+// NOT NULL) so prefix-collisions with a revoked row don't shadow the valid
+// active key.
+function TMxAuthManager.LoadKeysByPrefix(
+  const APrefix: string): TArray<TMxKeyRow>;
+var
+  Ctx: IMxDbContext;
+  Qry: TFDQuery;
+  Row: TMxKeyRow;
+begin
+  Result := nil;
+  Ctx := FPool.AcquireContext;
+  Qry := Ctx.CreateQuery(
+    'SELECT ck.id AS key_id, ck.name AS key_name, ck.permissions, ' +
+    '       ck.key_hash, ck.expires_at, ck.key_kind, ck.device_id, d.id AS dev_id, d.name AS dev_name ' +
+    'FROM client_keys ck ' +
+    'JOIN developers d ON ck.developer_id = d.id ' +
+    'WHERE ck.key_prefix = :prefix ' +
+    '  AND ck.is_active = TRUE ' +
+    '  AND d.is_active = TRUE ' +
+    '  AND ck.revoked_at IS NULL ' +
+    '  AND (ck.expires_at IS NULL OR ck.expires_at > DATE_SUB(NOW(), INTERVAL 24 HOUR))');
+  try
+    Qry.ParamByName('prefix').AsWideString := APrefix;
+    Qry.Open;
+    while not Qry.Eof do
+    begin
+      Row := Default(TMxKeyRow);
+      Row.KeyId := Qry.FieldByName('key_id').AsInteger;
+      Row.KeyName := Qry.FieldByName('key_name').AsString;
+      Row.KeyHash := Qry.FieldByName('key_hash').AsString;
+      Row.Permissions := Qry.FieldByName('permissions').AsString;
+      Row.KeyKind := Qry.FieldByName('key_kind').AsString;
+      Row.BoundDeviceId := Qry.FieldByName('device_id').AsString;
+      Row.DeveloperId := Qry.FieldByName('dev_id').AsInteger;
+      Row.DeveloperName := Qry.FieldByName('dev_name').AsString;
+      Row.HasExpiry := not Qry.FieldByName('expires_at').IsNull;
+      if Row.HasExpiry then
+        Row.ExpiresAt := Qry.FieldByName('expires_at').AsDateTime;
+      Result := Result + [Row];
+      Qry.Next;
+    end;
+  finally
+    Qry.Free;
+  end;
+end;
+
 function TMxAuthManager.ValidateKey(const ABearerToken: string;
   const ADeviceId: string; const AProxyVersion: string;
   const AHost: string; ATouch: Boolean): TMxAuthResult;
 var
   Ctx: IMxDbContext;
   Qry: TFDQuery;
-  RawKey, Prefix, StoredHash: string;
+  RawKey, Prefix: string;
+  Row: TMxKeyRow;
   Found, IsLegacy: Boolean;
 begin
   Result.Valid := False;
@@ -200,67 +267,43 @@ begin
   if RawKey = '' then
     Exit;
 
-  Ctx := FPool.AcquireContext;
   Found := False;
   IsLegacy := False;
   Prefix := Copy(RawKey, 1, 12);
 
-  // Step 1: Try PBKDF2 lookup via key_prefix.
-  // M3.4 Grace-Period: accept keys that expired up to 24h ago (auth layer
-  // downgrades to read-only after Found — see post-loop block). M3.6+M3.8:
-  // exclude revoked keys (revoked_at IS NOT NULL) so prefix-collisions with
-  // a revoked row don't shadow the valid active key.
-  Qry := Ctx.CreateQuery(
-    'SELECT ck.id AS key_id, ck.name AS key_name, ck.permissions, ' +
-    '       ck.key_hash, ck.expires_at, ck.key_kind, ck.device_id, d.id AS dev_id, d.name AS dev_name ' +
-    'FROM client_keys ck ' +
-    'JOIN developers d ON ck.developer_id = d.id ' +
-    'WHERE ck.key_prefix = :prefix ' +
-    '  AND ck.is_active = TRUE ' +
-    '  AND d.is_active = TRUE ' +
-    '  AND ck.revoked_at IS NULL ' +
-    '  AND (ck.expires_at IS NULL OR ck.expires_at > DATE_SUB(NOW(), INTERVAL 24 HOUR))');
-  try
-    Qry.ParamByName('prefix').AsWideString :=Prefix;
-    Qry.Open;
-
-    while not Qry.Eof do
+  // Step 1: Try PBKDF2 lookup via key_prefix. The hash is slow by
+  // design, so no pooled connection may be held in this loop: a burst of
+  // requests would use up the pool, and FireDAC refuses instead of waiting.
+  for Row in LoadKeysByPrefix(Prefix) do
+    if MxVerifyKey(RawKey, Row.KeyHash) then
     begin
-      StoredHash := Qry.FieldByName('key_hash').AsString;
-      if MxVerifyKey(RawKey, StoredHash) then
+      Found := True;
+      Result.Valid := True;
+      Result.KeyId := Row.KeyId;
+      Result.KeyName := Row.KeyName;
+      Result.Permissions := TMxPermission.FromString(Row.Permissions);
+      Result.DeveloperId := Row.DeveloperId;
+      Result.DeveloperName := Row.DeveloperName;
+      Result.IsAdmin := (Result.Permissions = mpAdmin);
+      Result.KeyKind := Row.KeyKind;
+      Result.BoundDeviceId := Row.BoundDeviceId;
+      // M3.4b: surface expiry horizon for X-Key-Expires-In header.
+      if Row.HasExpiry then
+        Result.ExpiresAt := Row.ExpiresAt;
+      // M3.4 Grace-Period: if the key is past its hard expiry but within 24h,
+      // downgrade to read-only so the holder can rotate without lock-out.
+      if Row.HasExpiry and (Row.ExpiresAt < Now) then
       begin
-        Found := True;
-        Result.Valid := True;
-        Result.KeyId := Qry.FieldByName('key_id').AsInteger;
-        Result.KeyName := Qry.FieldByName('key_name').AsString;
-        Result.Permissions := TMxPermission.FromString(
-          Qry.FieldByName('permissions').AsString);
-        Result.DeveloperId := Qry.FieldByName('dev_id').AsInteger;
-        Result.DeveloperName := Qry.FieldByName('dev_name').AsString;
-        Result.IsAdmin := (Result.Permissions = mpAdmin);
-        Result.KeyKind := Qry.FieldByName('key_kind').AsString;
-        Result.BoundDeviceId := Qry.FieldByName('device_id').AsString;
-        // M3.4b: surface expiry horizon for X-Key-Expires-In header.
-        if not Qry.FieldByName('expires_at').IsNull then
-          Result.ExpiresAt := Qry.FieldByName('expires_at').AsDateTime;
-        // M3.4 Grace-Period: if the key is past its hard expiry but within 24h,
-        // downgrade to read-only so the holder can rotate without lock-out.
-        if (not Qry.FieldByName('expires_at').IsNull)
-           and (Qry.FieldByName('expires_at').AsDateTime < Now) then
-        begin
-          Result.Permissions := mpRead;
-          Result.IsAdmin := False;
-          Result.AuthReason := AR_KEY_EXPIRED_GRACE;
-        end
-        else
-          Result.AuthReason := AR_OK;
-        Break;
-      end;
-      Qry.Next;
+        Result.Permissions := mpRead;
+        Result.IsAdmin := False;
+        Result.AuthReason := AR_KEY_EXPIRED_GRACE;
+      end
+      else
+        Result.AuthReason := AR_OK;
+      Break;
     end;
-  finally
-    Qry.Free;
-  end;
+
+  Ctx := FPool.AcquireContext;
 
   // Step 2: Fallback to legacy SHA256 lookup (keys without key_prefix)
   if not Found then

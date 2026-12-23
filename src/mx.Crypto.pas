@@ -56,9 +56,23 @@ uses
 
 const
   BCRYPT_USE_SYSTEM_PREFERRED_RNG = $00000002;
+  BCRYPT_ALG_HANDLE_HMAC_FLAG     = $00000008;
 
 function BCryptGenRandom(hAlgorithm: Pointer; pbBuffer: PByte;
   cbBuffer: ULONG; dwFlags: ULONG): Integer;
+  stdcall; external 'bcrypt.dll';
+
+function BCryptOpenAlgorithmProvider(var phAlgorithm: Pointer;
+  pszAlgId, pszImplementation: PWideChar; dwFlags: ULONG): Integer;
+  stdcall; external 'bcrypt.dll';
+
+function BCryptCloseAlgorithmProvider(hAlgorithm: Pointer;
+  dwFlags: ULONG): Integer;
+  stdcall; external 'bcrypt.dll';
+
+function BCryptDeriveKeyPBKDF2(hPrf: Pointer; pbPassword: PByte;
+  cbPassword: ULONG; pbSalt: PByte; cbSalt: ULONG; cIterations: UInt64;
+  pbDerivedKey: PByte; cbDerivedKey: ULONG; dwFlags: ULONG): Integer;
   stdcall; external 'bcrypt.dll';
 
 const
@@ -98,52 +112,31 @@ begin
       'RandomSalt: BCryptGenRandom failed (NTSTATUS 0x%.8x)', [Status]);
 end;
 
-function XorBytes(const A, B: TBytes): TBytes;
-var
-  I: Integer;
-begin
-  SetLength(Result, Length(A));
-  for I := 0 to High(A) do
-    Result[I] := A[I] xor B[I];
-end;
-
+// PBKDF2-HMAC-SHA256 (RFC 8018) computed by Windows CNG. A pure Delphi loop over
+// THashSHA2 gives the same result but does not scale: parallel logins took as
+// long as if they had run one after the other.
 function PBKDF2_SHA256(const APassword, ASalt: TBytes;
   AIterations, AKeyLen: Integer): TBytes;
 var
-  BlockCount, I, J, K: Integer;
-  U, T, SaltBlock: TBytes;
-  Block: array[0..3] of Byte;
+  Alg: Pointer;
+  Status: Integer;
 begin
-  // PBKDF2 per RFC 2898
-  BlockCount := (AKeyLen + 31) div 32; // SHA256 = 32 bytes per block
-  SetLength(Result, 0);
-
-  for I := 1 to BlockCount do
-  begin
-    // Salt || INT(i) big-endian
-    SetLength(SaltBlock, Length(ASalt) + 4);
-    Move(ASalt[0], SaltBlock[0], Length(ASalt));
-    Block[0] := Byte(I shr 24);
-    Block[1] := Byte(I shr 16);
-    Block[2] := Byte(I shr 8);
-    Block[3] := Byte(I);
-    Move(Block[0], SaltBlock[Length(ASalt)], 4);
-
-    // U1 = HMAC-SHA256(password, salt || INT(i))
-    U := THashSHA2.GetHMACAsBytes(SaltBlock, APassword);
-    T := Copy(U);
-
-    // U2..Uc
-    for J := 2 to AIterations do
-    begin
-      U := THashSHA2.GetHMACAsBytes(U, APassword);
-      T := XorBytes(T, U);
-    end;
-
-    Result := Result + T;
+  Alg := nil;
+  Status := BCryptOpenAlgorithmProvider(Alg, 'SHA256', nil,
+    BCRYPT_ALG_HANDLE_HMAC_FLAG);
+  if Status <> 0 then
+    raise Exception.CreateFmt(
+      'PBKDF2: BCryptOpenAlgorithmProvider failed (NTSTATUS 0x%.8x)', [Status]);
+  try
+    SetLength(Result, AKeyLen);
+    Status := BCryptDeriveKeyPBKDF2(Alg, PByte(APassword), Length(APassword),
+      PByte(ASalt), Length(ASalt), AIterations, PByte(Result), AKeyLen, 0);
+    if Status <> 0 then
+      raise Exception.CreateFmt(
+        'PBKDF2: BCryptDeriveKeyPBKDF2 failed (NTSTATUS 0x%.8x)', [Status]);
+  finally
+    BCryptCloseAlgorithmProvider(Alg, 0);
   end;
-
-  SetLength(Result, AKeyLen);
 end;
 
 function MxIsPBKDF2(const AHash: string): Boolean;
@@ -198,6 +191,8 @@ begin
 
     Salt := HexToBytes(Parts[1]);
     StoredKey := HexToBytes(Parts[2]);
+    if Length(StoredKey) = 0 then
+      Exit(False);
     KeyBytes := TEncoding.UTF8.GetBytes(ARawKey);
     ComputedKey := PBKDF2_SHA256(KeyBytes, Salt, Iterations, Length(StoredKey));
 
