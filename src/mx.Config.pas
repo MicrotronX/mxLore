@@ -22,12 +22,7 @@ type
     FMaxConnections: Integer;
     FSetupVersion: string;
     // Limits
-    FDefaultTokenBudget: Integer;
-    FMaxResultRows: Integer;
     FSessionTimeoutMinutes: Integer;
-    // Backup
-    FBackupPath: string;
-    FWarnAfterHours: Integer;
     // Security
     FAclMode: TAclMode;
     FAllowUrlApiKey: Boolean;
@@ -43,10 +38,6 @@ type
     FAIEnabled: Boolean;
     FAIApiKey: string;
     FAIDefaultModel: string;
-    FAIMaxCallsPerBoot: Integer;
-    FAIMaxTokensPerBoot: Integer;
-    FAISummaryEnabled: Boolean;
-    FAITaggingEnabled: Boolean;
     FAIStaleDetectionEnabled: Boolean;
     FAIClaudeExePath: string;
     // Embedding / Semantic Search
@@ -86,12 +77,7 @@ type
     property MaxConnections: Integer read FMaxConnections;
     property SetupVersion: string read FSetupVersion;
     // Limits
-    property DefaultTokenBudget: Integer read FDefaultTokenBudget;
-    property MaxResultRows: Integer read FMaxResultRows;
     property SessionTimeoutMinutes: Integer read FSessionTimeoutMinutes;
-    // Backup
-    property BackupPath: string read FBackupPath;
-    property WarnAfterHours: Integer read FWarnAfterHours;
     // Security
     property AclMode: TAclMode read FAclMode;
     property AllowUrlApiKey: Boolean read FAllowUrlApiKey;
@@ -105,12 +91,7 @@ type
     property PrefetchSessionWindow: Integer read FPrefetchSessionWindow;
     // AI Batch
     property AIEnabled: Boolean read FAIEnabled;
-    property AIApiKey: string read FAIApiKey;
     property AIDefaultModel: string read FAIDefaultModel;
-    property AIMaxCallsPerBoot: Integer read FAIMaxCallsPerBoot;
-    property AIMaxTokensPerBoot: Integer read FAIMaxTokensPerBoot;
-    property AISummaryEnabled: Boolean read FAISummaryEnabled;
-    property AITaggingEnabled: Boolean read FAITaggingEnabled;
     property AIStaleDetectionEnabled: Boolean read FAIStaleDetectionEnabled;
     property AIClaudeExePath: string read FAIClaudeExePath;
     // Embedding / Semantic Search
@@ -372,14 +353,7 @@ begin
     FEnforceDeviceBinding := Ini.ReadBool('Server', 'Enforce', False);
 
     // Limits
-    FDefaultTokenBudget   := Ini.ReadInteger('Limits', 'DefaultTokenBudget', 2000);
-    FMaxResultRows        := Ini.ReadInteger('Limits', 'MaxResultRows', 50);
     FSessionTimeoutMinutes := Ini.ReadInteger('Limits', 'SessionTimeoutMinutes', 480);
-
-    // Backup
-    FBackupPath     := Ini.ReadString('Backup', 'BackupPath',
-      ExtractFilePath(ParamStr(0)) + 'backups');
-    FWarnAfterHours := Ini.ReadInteger('Backup', 'WarnAfterHours', 24);
 
     // Security
     FAclMode := TAclMode.FromString(
@@ -406,10 +380,6 @@ begin
     if FAIApiKey = '' then
       FAIApiKey := Ini.ReadString('AI', 'ApiKey', '');
     FAIDefaultModel := Ini.ReadString('AI', 'DefaultModel', 'claude-haiku-5-5');
-    FAIMaxCallsPerBoot := Ini.ReadInteger('AI', 'MaxCallsPerBoot', 100);
-    FAIMaxTokensPerBoot := Ini.ReadInteger('AI', 'MaxTokensPerBoot', 50000);
-    FAISummaryEnabled := Ini.ReadBool('AI', 'SummaryEnabled', True);
-    FAITaggingEnabled := Ini.ReadBool('AI', 'TaggingEnabled', True);
     FAIStaleDetectionEnabled := Ini.ReadBool('AI', 'StaleDetectionEnabled', True);
     FAIClaudeExePath := Ini.ReadString('AI', 'ClaudeExePath', 'claude');
 
@@ -419,7 +389,7 @@ begin
     if FEmbeddingApiKey = '' then
       FEmbeddingApiKey := Ini.ReadString('AI', 'EmbeddingApiKey', '');
     if FEmbeddingApiKey = '' then
-      FEmbeddingApiKey := FAIApiKey;  // Fallback: use general AI key
+      FEmbeddingApiKey := FAIApiKey;  // Fallback, the only use of [AI] ApiKey
     FEmbeddingEnabled := Ini.ReadBool('AI', 'EmbeddingEnabled', False);
     FEmbeddingUrl := Ini.ReadString('AI', 'EmbeddingUrl',
       'https://api.openai.com/v1/embeddings');
@@ -430,10 +400,14 @@ begin
     FEmbeddingTimeoutMs := Ini.ReadInteger('AI', 'EmbeddingTimeoutMs', 30000);
     FEmbeddingDocTypes := Ini.ReadString('AI', 'EmbeddingDocTypes',
       'spec,plan,decision,lesson,note,reference,snippet,bugreport,feature_request,todo,assumption,skill,session_note,finding');
+    // Point and comma both work, whatever the locale: with a decimal comma
+    // locale '0.4' did not parse and the default won every time.
     FSemanticWeight := StrToFloatDef(
-      Ini.ReadString('AI', 'SemanticWeight', '0.4'), 0.4);
+      Ini.ReadString('AI', 'SemanticWeight', '0.4').Replace(',', '.'),
+      0.4, TFormatSettings.Invariant);
     FKeywordWeight := StrToFloatDef(
-      Ini.ReadString('AI', 'KeywordWeight', '0.6'), 0.6);
+      Ini.ReadString('AI', 'KeywordWeight', '0.6').Replace(',', '.'),
+      0.6, TFormatSettings.Invariant);
     FBatchIntervalMinutes := Ini.ReadInteger('AI', 'BatchIntervalMinutes', 15);
     // 0 = claude.exe only at boot (pre-build-141 behaviour)
     FClaudeIntervalMinutes := Ini.ReadInteger('AI', 'ClaudeIntervalMinutes', 60);

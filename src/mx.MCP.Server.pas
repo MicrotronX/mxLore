@@ -294,7 +294,11 @@ var
   Request: TMxJsonRpcRequest;
   OwnedJson: TJSONObject;
   ResponseBytes: TBytes;
+  ErrorCode: Integer;
+  ErrorText: string;
 begin
+  ErrorCode := JSONRPC_INTERNAL_ERROR;
+  ErrorText := 'Internal error';
   try
     // Before authentication and for every endpoint of this module
     if not OriginAllowed(C) then
@@ -411,7 +415,10 @@ begin
     // M3.4b — publish remaining key lifetime to the client (secs)
     SetKeyExpiryHeader(C, AuthResult);
 
-    // Read request body
+    // Read request body. Decoding and parsing are the only steps whose failure
+    // is a parse error (JSON-RPC 2.0, 5.1): invalid UTF-8 raises here.
+    ErrorCode := JSONRPC_PARSE_ERROR;
+    ErrorText := 'Parse error';
     Body := TEncoding.UTF8.GetString(C.Request.Content);
 
     // Spec#4427 AC11 (Bug#4378): Sparkle Content-Length-header vs actual body
@@ -445,6 +452,8 @@ begin
     OwnedJson := nil;
     try
       Request := TMxMcpProtocol.ParseRequest(Body, OwnedJson);
+      ErrorCode := JSONRPC_INTERNAL_ERROR;
+      ErrorText := 'Internal error';
 
       // MCP-Protocol-Version: an unsupported value must be answered with 400.
       // A missing header is fine (proxies up to 1.0.11 do not send it). The body
@@ -491,7 +500,12 @@ begin
       // shape here. Do NOT replace with SendInternalProblem in future sweeps.
       FLogger.Log(mlError, 'MCP request error: ' + E.Message);
       C.Response.StatusCode := 500;
-      ResponseJson := TMxMcpProtocol.FormatError(nil, -32700, 'Parse error');
+      if E is EMxInvalidRequest then
+      begin
+        ErrorCode := JSONRPC_INVALID_REQUEST;
+        ErrorText := 'Invalid Request';
+      end;
+      ResponseJson := TMxMcpProtocol.FormatError(nil, ErrorCode, ErrorText);
       ResponseBytes := TEncoding.UTF8.GetBytes(ResponseJson);
       C.Response.Headers.SetValue('Content-Type', 'application/json');
       C.Response.Close(ResponseBytes);

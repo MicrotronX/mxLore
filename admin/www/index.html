@@ -1482,12 +1482,10 @@
     <!-- Tab: Runtime Config (editable INI settings with 3-tier safety) -->
     <div class="pd-tab-panel" data-panel="runtime" role="tabpanel" hidden>
       <div class="alert alert--warning visible" style="display:block; max-width: 880px">
-        <strong>🔒 Security boundary:</strong>
-        Secrets (<code>*ApiKey</code>, <code>*Password</code>, <code>*_Enc</code>)
-        are masked as <code>***</code> and never editable through this UI.
-        High-impact infrastructure keys (BindAddress, ServerPort, DB.Host etc.)
-        are shown but not editable — change those directly in
-        <code>mxLoreMCP.ini</code> on the server host and restart the service.
+        <strong>Changes take effect after a server restart.</strong>
+        Clear a field to go back to the built-in default.
+        Passwords, API keys and locked settings can only be changed in
+        <code>mxLoreMCP.ini</code> on the server.
       </div>
       <div id="runtime-config-body" class="runtime-config" style="max-width: 880px">
         <div class="empty-state"><span class="spinner"></span></div>

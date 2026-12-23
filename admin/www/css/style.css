@@ -3703,6 +3703,17 @@ body.mx-su-banner-visible { padding-top: 50px; }
 }
 .rc-row--read_only .rc-row__input { border-color: #fde68a; }
 .rc-row--secret    .rc-row__input { border-color: rgba(220, 38, 38, 0.25); }
+.rc-unused__text {
+  font-size: 0.85rem;
+  color: var(--text-muted, #6b7280);
+  margin: 0 0 var(--gap-sm);
+}
+.rc-unused__list {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.82rem;
+  margin: 0;
+  padding-left: 20px;
+}
 
 /* Clickable doc rows */
 .pd-docs-table tbody tr { cursor: pointer; transition: background 120ms ease; }

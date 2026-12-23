@@ -805,7 +805,7 @@ begin
     Exit;
   end;
 
-  // /ini + /settings/reload — FR#3610 runtime config editor  — admin-only
+  // /ini — FR#3610 runtime config editor  — admin-only
   if SameText(ASegments[0], 'ini') then
   begin
     if not RequireAdmin then Exit;

@@ -42,16 +42,8 @@ MinProxyVersion=
 Enforce=0
 
 [Limits]
-DefaultTokenBudget=2000
-MaxResultRows=50
-
 ; Session expiry in minutes (default: 8 hours)
 SessionTimeoutMinutes=480
-
-[Backup]
-; Default: backups\ next to the exe
-;BackupPath=
-WarnAfterHours=24
 
 [Security]
 ; off     = no ACL (single developer)
@@ -80,23 +72,24 @@ LogLevel=INFO
 ; Requires Claude CLI (claude) in PATH
 Enabled=0
 
-; Claude API key (plain text)
+; Fallback for EmbeddingApiKey below, sent to EmbeddingUrl (plain text).
+; The AI batch does not use it: claude runs with its own login.
 ;ApiKey=
 
 ; Or XOR-obfuscated (run: mxLoreMCP.exe --encrypt "key")
 ;ApiKeyEnc=
+; Model for the AI batch (claude --model)
 DefaultModel=claude-haiku-5-5
-MaxCallsPerBoot=100
-MaxTokensPerBoot=50000
 
 ; --- Semantic Search (Embedding) ---
 ; Provider-agnostic: any OpenAI-compatible endpoint
-; Separate API key (falls back to general ApiKey if empty)
+; API key of the embedding provider (falls back to ApiKey if empty)
 ;EmbeddingApiKey=sk-...
 ;EmbeddingApiKeyEnc=
 ;EmbeddingEnabled=0
 ;EmbeddingUrl=https://api.openai.com/v1/embeddings
 ;EmbeddingModel=text-embedding-3-small
+; Must match the database column, which is created with 1536
 ;EmbeddingDimensions=1536
 ;EmbeddingMaxInputChars=20000
 ;EmbeddingTimeoutMs=30000
@@ -115,9 +108,6 @@ MaxTokensPerBoot=50000
 
 ; Max docs per embedding batch run (higher = faster initial population)
 ;EmbeddingBatchSize=50
-
-[SkillEvolution]
-MinFindingsForTuning=10
 
 ; =============================================================================
 ; mx_fetch — outbound HTTP fetch tool for MCP clients (Build 85, ADR #2078;
@@ -139,8 +129,9 @@ AllowedCallers=
 ; Admin-UI-triggered auto-install from GitHub releases. Enabled by default.
 ; =============================================================================
 [SelfUpdate]
-; Master switch. false disables all /api/self-update/* endpoints and the banner.
-Enabled=true
+; Master switch. 0 disables all /api/self-update/* endpoints and the banner.
+; Use 1 or 0: the words true and false are not recognised.
+Enabled=1
 
 ; "owner/repo" format. Hits https://api.github.com/repos/<GithubRepo>/releases/latest
 ; Only build-NN tags are recognised (ParseTagName regex ^build-(\d+)$).

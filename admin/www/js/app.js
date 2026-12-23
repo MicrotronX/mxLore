@@ -1159,23 +1159,30 @@ var App = (function () {
     try {
       var resp = await Api.getIni();
       var sections = (resp && resp.sections) || {};
-      var sectionNames = Object.keys(sections).sort();
-      if (!sectionNames.length) {
-        body.innerHTML = '<div class="empty-state">INI is empty.</div>';
-        return;
-      }
-      body.innerHTML = sectionNames.map(function (sec) {
-        var keys = Object.keys(sections[sec] || {}).sort();
+      var unused = (resp && resp.unused) || [];
+      var unusedHtml = unused.length
+        ? '<div class="rc-section">' +
+            '<h4 class="rc-section__title">Entries without effect</h4>' +
+            '<p class="rc-unused__text">The server does not use these entries. ' +
+              'You can delete them from <code>mxLoreMCP.ini</code>.</p>' +
+            '<ul class="rc-unused__list">' + unused.map(function (name) {
+              return '<li>' + escHtml(name) + '</li>';
+            }).join('') + '</ul>' +
+          '</div>'
+        : '';
+      body.innerHTML = Object.keys(sections).map(function (sec) {
+        var keys = Object.keys(sections[sec] || {});
         var rows = keys.map(function (k) {
           var info = sections[sec][k] || {};
           var tier = info.tier || 'editable';
           var value = info.value == null ? '' : String(info.value);
+          var placeholder = info.is_set ? '' : ' placeholder="Not set"';
           var safeId = 'rc-' + sec.replace(/\W/g, '_') + '-' + k.replace(/\W/g, '_');
           if (tier === 'editable') {
             return '<div class="rc-row rc-row--editable">' +
               '<label for="' + safeId + '" class="rc-row__key">' + escHtml(k) + '</label>' +
               '<input id="' + safeId + '" type="text" class="rc-row__input form-input" ' +
-                'value="' + escHtml(value) + '" ' +
+                'value="' + escHtml(value) + '"' + placeholder + ' ' +
                 'data-section="' + escHtml(sec) + '" data-key="' + escHtml(k) + '" ' +
                 'data-original="' + escHtml(value) + '">' +
               '<button type="button" class="btn btn--primary rc-row__save" ' +
@@ -1186,12 +1193,12 @@ var App = (function () {
           }
           // tier=read_only OR secret — disabled input
           var lockHint = tier === 'secret'
-            ? 'Secret — managed in mxLoreMCP.ini'
-            : 'High-impact — managed in mxLoreMCP.ini + restart';
+            ? 'Secret, change it in mxLoreMCP.ini'
+            : 'Locked, change it in mxLoreMCP.ini';
           return '<div class="rc-row rc-row--' + tier + '">' +
             '<label class="rc-row__key">' + escHtml(k) +
               ' <i data-lucide="lock" class="icon-xs" title="' + escHtml(lockHint) + '"></i></label>' +
-            '<input type="text" class="rc-row__input form-input" value="' + escHtml(value) + '" disabled>' +
+            '<input type="text" class="rc-row__input form-input" value="' + escHtml(value) + '"' + placeholder + ' disabled>' +
             '<span class="rc-row__hint">' + escHtml(lockHint) + '</span>' +
           '</div>';
         }).join('');
@@ -1199,7 +1206,7 @@ var App = (function () {
           '<h4 class="rc-section__title">[' + escHtml(sec) + ']</h4>' +
           rows +
         '</div>';
-      }).join('');
+      }).join('') + unusedHtml;
       Icons.render();
     } catch (err) {
       body.innerHTML = '<div class="empty-state">Failed to load INI: ' +
@@ -1210,7 +1217,7 @@ var App = (function () {
   async function saveIniValue(section, key, inputId) {
     var el = document.getElementById(inputId);
     if (!el) return;
-    var newValue = el.value;
+    var newValue = el.value.trim();
     var originalValue = el.getAttribute('data-original') || '';
     if (newValue === originalValue) {
       showAlert('settings-alert', 'info', 'No change for [' + section + '] ' + key);
@@ -1218,16 +1225,17 @@ var App = (function () {
     }
     el.disabled = true;
     try {
-      var resp = await Api.setIniValue(section, key, newValue);
+      await Api.setIniValue(section, key, newValue);
+      el.value = newValue;
       el.setAttribute('data-original', newValue);
-      var restartHint = resp && resp.restart_required
-        ? ' (⚠ server restart required to apply)'
-        : ' — re-read on next server boot';
+      if (!newValue) el.setAttribute('placeholder', 'Not set');
       showAlert('settings-alert', 'success',
-        'Saved [' + section + '] ' + key + restartHint);
+        'Saved [' + section + '] ' + key + '. Restart the server to apply it.');
     } catch (err) {
-      showAlert('settings-alert', 'error',
-        'Save failed: ' + ((err && err.message) || 'unknown'));
+      var reason = (err && err.message) || 'unknown';
+      showAlert('settings-alert', 'error', reason === 'invalid_value'
+        ? 'Not saved: "' + newValue + '" is not a valid value for ' + key + '.'
+        : 'Save failed: ' + reason);
     } finally {
       el.disabled = false;
     }

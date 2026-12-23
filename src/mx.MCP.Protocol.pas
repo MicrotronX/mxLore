@@ -18,6 +18,9 @@ const
   JSONRPC_INTERNAL_ERROR   = -32603;
 
 type
+  /// Valid JSON, but not a request object (JSONRPC_INVALID_REQUEST)
+  EMxInvalidRequest = class(Exception);
+
   TMxJsonRpcRequest = record
     Method: string;
     Params: TJSONObject;  // borrowed, do NOT free
@@ -75,7 +78,7 @@ end;
 class function TMxMcpProtocol.ParseRequest(const AJson: string;
   out AOwned: TJSONObject): TMxJsonRpcRequest;
 var
-  IdVal: TJSONValue;
+  Root, IdVal: TJSONValue;
 begin
   AOwned := nil;
   Result.Method := '';
@@ -83,9 +86,15 @@ begin
   Result.Id := nil;
   Result.IsNotification := True;
 
-  AOwned := TJSONObject.ParseJSONValue(AJson) as TJSONObject;
-  if AOwned = nil then
+  Root := TJSONObject.ParseJSONValue(AJson);
+  if Root = nil then
     raise Exception.Create('Invalid JSON');
+  if not (Root is TJSONObject) then
+  begin
+    Root.Free;
+    raise EMxInvalidRequest.Create('JSON-RPC request is not an object');
+  end;
+  AOwned := TJSONObject(Root);
 
   Result.Method := AOwned.GetValue<string>('method', '');
 

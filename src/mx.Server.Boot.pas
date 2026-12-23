@@ -130,14 +130,7 @@ begin
       Defaults.Add('Enforce=0');
       Defaults.Add('');
       Defaults.Add('[Limits]');
-      Defaults.Add('DefaultTokenBudget=2000');
-      Defaults.Add('MaxResultRows=50');
       Defaults.Add('SessionTimeoutMinutes=480');
-      Defaults.Add('');
-      Defaults.Add('[Backup]');
-      Defaults.Add('; BackupPath: default is backups\ in exe directory');
-      Defaults.Add(';BackupPath=');
-      Defaults.Add('WarnAfterHours=24');
       Defaults.Add('');
       Defaults.Add('[Security]');
       Defaults.Add('; off = no ACL, audit = log violations, enforce = block unauthorized');
