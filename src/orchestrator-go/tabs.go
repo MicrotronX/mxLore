@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,6 +81,7 @@ type Tab struct {
 	pty         ptyProc
 	gen         int
 	scrollback  []byte
+	headModes   []decMode // terminal modes in effect where scrollback starts, set by output already cut from it
 	viewers     map[*viewer]struct{}
 	// The PTY grid (cols, rows) is authoritative: every viewer renders it. Only
 	// sizeOwner may change it; when the owner leaves, the grid stays and the
@@ -297,7 +299,10 @@ func (t *Tab) broadcastGen(b []byte, gen int) {
 		cut := len(t.scrollback) - scrollbackMax*3/4
 		if i := bytes.IndexByte(t.scrollback[cut:], '\n'); i >= 0 && i < 64*1024 {
 			cut += i + 1
+		} else if i := bytes.IndexByte(t.scrollback[cut:], 0x1b); i >= 0 && i < 64*1024 {
+			cut += i
 		}
+		t.headModes = trackModes(t.headModes, t.scrollback[:cut])
 		nb := make([]byte, len(t.scrollback)-cut, scrollbackMax+64*1024)
 		copy(nb, t.scrollback[cut:])
 		t.scrollback = nb
@@ -320,7 +325,65 @@ func (t *Tab) attach() (*viewer, []byte, *int, viewerMsg) {
 		c := *t.ExitCode
 		exit = &c
 	}
-	return v, append([]byte(nil), t.scrollback...), exit, t.gridMsgLocked(v)
+	return v, append(modePrefix(t.headModes), t.scrollback...), exit, t.gridMsgLocked(v)
+}
+
+// decMode is a DEC private terminal mode (alternate screen, mouse reporting,
+// bracketed paste, ...) and whether it is set.
+type decMode struct {
+	num string
+	on  bool
+}
+
+// decModeRe matches a DEC private mode set/reset (CSI ? Pm h/l) and a full reset (ESC c).
+var decModeRe = regexp.MustCompile(`\x1b\[\?([0-9;]+)([hl])|\x1bc`)
+
+// trackModes applies the mode changes in b to modes. A program sets its modes once
+// at the start, so they must outlive the output they came with. The list is ordered
+// by last change: some modes replace each other (mouse 1000/1002/1003).
+func trackModes(modes []decMode, b []byte) []decMode {
+	for _, m := range decModeRe.FindAllSubmatch(b, -1) {
+		if m[1] == nil {
+			modes = nil
+			continue
+		}
+		for _, num := range strings.Split(string(m[1]), ";") {
+			if num == "" {
+				continue
+			}
+			modes = slices.DeleteFunc(modes, func(d decMode) bool { return d.num == num })
+			modes = append(modes, decMode{num, m[2][0] == 'h'})
+		}
+	}
+	return modes
+}
+
+// leaveModes returns the sequences that end the modes still in effect. A killed
+// program cannot do that itself, and the next one must not inherit them.
+func (t *Tab) leaveModes() []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var off []decMode
+	for _, d := range trackModes(slices.Clone(t.headModes), t.scrollback) {
+		// Line wrap and the visible cursor are on in a fresh terminal, the rest is off.
+		if def := d.num == "7" || d.num == "25"; d.on != def {
+			off = append(off, decMode{d.num, def})
+		}
+	}
+	return modePrefix(off)
+}
+
+// modePrefix returns the sequences that put a fresh terminal into modes.
+func modePrefix(modes []decMode) []byte {
+	var b []byte
+	for _, d := range modes {
+		end := "l"
+		if d.on {
+			end = "h"
+		}
+		b = append(b, "\x1b[?"+d.num+end...)
+	}
+	return b
 }
 
 // detach removes a viewer. If it owned the grid, the grid stays as it is and
@@ -613,7 +676,7 @@ func (m *TabManager) Restart(id string) (*Tab, error) {
 		return t, errBusy
 	}
 	t.kill()
-	t.broadcastGen([]byte("\r\n\x1b[90m--- restarted ---\x1b[0m\r\n"), -1)
+	t.broadcastGen(append(t.leaveModes(), "\r\n\x1b[90m--- restarted ---\x1b[0m\r\n"...), -1)
 	if err := t.start(); err != nil {
 		return nil, err
 	}

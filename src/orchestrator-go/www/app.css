@@ -250,10 +250,17 @@ select:focus { outline: none; border-color: var(--focus); }
 .terminals { position: relative; flex: 1; min-height: 0; background: var(--bg); }
 .term { position: absolute; inset: 0; }
 .term .xterm { height: 100%; padding: 8px 0 6px 10px; }
+/* xterm replaces the text spans of a row on every redraw. A touch that started on a
+   removed span no longer reaches the page, and resizing removes rows, so the permanent
+   .xterm-screen must be the target. xterm itself works with coordinates. */
+.term .xterm-rows, .term .xterm-rows * { pointer-events: none; }
 .term.drop-files { outline: 2px dashed var(--accent, #6aa9ff); outline-offset: -4px; }
 /* Another device owns the size: show it unscaled and let the box pan it. */
 .term.grid-locked { overflow: auto; }
 .term.grid-locked .xterm { height: auto; width: max-content; }
+/* Phone: the fitted terminal is wider than the screen and is panned sideways. */
+.term.wide { overflow: auto hidden; }
+.term.wide .xterm { width: max-content; }
 .grid-claim { display: none; position: absolute; top: 8px; right: 16px; z-index: 5; }
 .term.grid-locked .grid-claim { display: inline-flex; }
 .term-overlay { position: absolute; right: 16px; bottom: 16px; display: flex; gap: 10px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 8px 14px; font-size: 13px; z-index: 5; }
@@ -357,6 +364,8 @@ select:focus { outline: none; border-color: var(--focus); }
   .sb-keys .btn { min-width: 40px; min-height: 34px; }
   .statusbar:not(.sb-open) .sb-actions { display: none; }
   .sb-actions { flex-basis: 100%; flex-wrap: wrap; }
+  /* One wide row would make the browser zoom out and shift the whole page. */
+  .sb-quick { flex-wrap: wrap; min-width: 0; }
   .row2 { grid-template-columns: 1fr; }
 }
 textarea { font: 13px var(--mono); background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; width: 100%; margin-top: 5px; min-height: 96px; resize: vertical; white-space: pre; overflow-x: auto; line-height: 1.5; box-sizing: border-box; display: block; }

@@ -473,23 +473,41 @@ func (s *Server) handleTabCreate(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, http.StatusBadRequest, "path_not_found")
 		return
 	}
-	if req.Mode == "resume" {
-		// Desktop and phone may both ask for the same session; a second
-		// `claude --resume` on it would write the same transcript twice.
-		// openMu spans the check and Open, so two requests cannot both pass.
-		s.tabs.openMu.Lock()
-		defer s.tabs.openMu.Unlock()
-		if running := s.tabs.RunningBySession(req.SessionID); running != nil {
-			writeJSON(w, http.StatusOK, running.info())
-			return
-		}
-	}
-	t, err := s.tabs.Open(p, req.Mode, req.SessionID)
+	t, running, err := s.openSession(p, req.Mode, req.SessionID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "start_failed", "detail": err.Error()})
 		return
 	}
+	if running {
+		writeJSON(w, http.StatusOK, t.info())
+		return
+	}
 	writeJSON(w, http.StatusCreated, t.info())
+}
+
+// openSession opens a tab, or returns the tab that already runs the wanted
+// session (running=true). Desktop and phone may both ask for the same session; a
+// second Claude process on it would write the same transcript twice. openMu spans
+// the check and Open, so two requests cannot both pass. "continue" leaves the
+// choice of the session to Claude, which hides it from the check, so it is
+// resolved to the newest session here; without one it stays "continue".
+func (s *Server) openSession(p Project, mode, sessionID string) (t *Tab, running bool, err error) {
+	s.tabs.openMu.Lock()
+	defer s.tabs.openMu.Unlock()
+	if mode == "continue" {
+		// The tabs learn their session by polling; a brand-new one may not know it yet.
+		s.tabs.refreshSessions()
+		if id, _ := lastClaudeSession(p.Path, nil); id != "" {
+			mode, sessionID = "resume", id
+		}
+	}
+	if mode == "resume" {
+		if t := s.tabs.RunningBySession(sessionID); t != nil {
+			return t, true, nil
+		}
+	}
+	t, err = s.tabs.Open(p, mode, sessionID)
+	return t, false, err
 }
 
 func (s *Server) handleTabDelete(w http.ResponseWriter, r *http.Request) {
@@ -656,23 +674,15 @@ func (s *Server) restoreWorkspace() ([]TabInfo, []string) {
 			continue
 		}
 		seen[k] = true
-		// Same lock as handleTabCreate: the running-check and Open are one step,
-		// so a concurrent restore or resume cannot start the same session twice.
-		t, err := func() (*Tab, error) {
-			s.tabs.openMu.Lock()
-			defer s.tabs.openMu.Unlock()
-			if sid != "" && s.tabs.RunningBySession(sid) != nil {
-				return nil, errors.New("session already running")
-			}
-			return s.tabs.Open(p, mode, sid)
-		}()
-		if err != nil {
+		t, running, err := s.openSession(p, mode, sid)
+		if err != nil || running {
 			skipped = append(skipped, e.ProjectID)
 			continue
 		}
-		opened = append(opened, t.info())
-		if sid != "" {
-			owned[sid] = true
+		info := t.info()
+		opened = append(opened, info)
+		if info.SessionID != "" {
+			owned[info.SessionID] = true
 		}
 	}
 	s.tabs.ClearKept()

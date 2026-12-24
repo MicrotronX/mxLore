@@ -77,6 +77,18 @@
     return msg;
   }
 
+  // Shows the sign-in or 2FA page when the server refused a request for that reason.
+  function checkAuth(res, data, path) {
+    if (res.status === 401 && path !== "/api/login") {
+      if (state.signedIn) showLogin(false, errorText.unauthorized);
+      throw new AuthError("unauthorized");
+    }
+    if (res.status === 403 && data && data.error === "enroll_2fa_required") {
+      if (state.signedIn) showEnroll();
+      throw new AuthError("enroll_2fa_required");
+    }
+  }
+
   async function api(method, path, body) {
     const opt = { method, credentials: "same-origin", headers: {} };
     if (body !== undefined) {
@@ -92,14 +104,7 @@
     let data = null;
     const text = await res.text();
     if (text) { try { data = JSON.parse(text); } catch (e) { data = { error: text.trim() }; } }
-    if (res.status === 401 && path !== "/api/login") {
-      if (state.signedIn) showLogin(false, errorText.unauthorized);
-      throw new AuthError("unauthorized");
-    }
-    if (res.status === 403 && data && data.error === "enroll_2fa_required") {
-      if (state.signedIn) showEnroll();
-      throw new AuthError("enroll_2fa_required");
-    }
+    checkAuth(res, data, path);
     if (!res.ok) {
       const err = new Error((data && data.error) || res.statusText || "Request failed (" + res.status + ").");
       err.status = res.status;
@@ -2203,10 +2208,12 @@
       ev.stopPropagation();
       send(v, enc.encode("\x16"));
     }, true);
-    // xterm has no touch scrolling: a vertical finger drag scrolls the scrollback,
+    // xterm has no touch scrolling for full-screen apps: a vertical finger drag scrolls the scrollback,
     // or, in full-screen apps (no scrollback), is sent as mouse-wheel notches the
     // app scrolls itself. A quick flick keeps scrolling and slows down (momentum).
     const NOTCH_ROWS = 3; // rows of finger travel per wheel notch
+    const AXIS_PX = 8;    // finger travel that decides between sideways and up/down
+    let axis = "";        // direction of the current drag on a wide terminal
     let touchY = null, touchX = 0, touchRest = 0, lastT = 0, vel = 0, flingRaf = 0;
     // Measured on the terminal, not the box: a device showing another device's size has a box of a different height.
     const rowHeight = () => (term.element ? term.element.clientHeight : box.clientHeight) / Math.max(term.rows, 1);
@@ -2230,11 +2237,20 @@
       cancelAnimationFrame(flingRaf);
       touchY = ev.touches.length === 1 ? ev.touches[0].clientY : null;
       touchX = touchY === null ? 0 : ev.touches[0].clientX;
-      touchRest = 0; vel = 0; lastT = performance.now();
+      touchRest = 0; vel = 0; axis = ""; lastT = performance.now();
     }, { passive: true });
     box.addEventListener("touchmove", (ev) => {
       if (touchY === null || ev.touches.length !== 1) return;
       const y = ev.touches[0].clientY, now = performance.now();
+      // Wider than the screen: a drag goes either sideways or up/down, so the text
+      // does not drift to the side while scrolling back.
+      if (box.classList.contains("wide")) {
+        const dx = ev.touches[0].clientX - touchX, dy = y - touchY;
+        if (!axis && Math.hypot(dx, dy) >= AXIS_PX) axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+        if (axis === "x") { box.scrollLeft -= dx; touchX += dx; }
+        // Outside full-screen apps xterm scrolls on touch as well; keep a sideways drag from it.
+        if (axis !== "y") { lastT = now; ev.preventDefault(); ev.stopPropagation(); return; }
+      }
       const rows = (touchY - y) / rowHeight();
       const dt = Math.max(now - lastT, 1);
       vel = 0.8 * (rows / dt) + 0.2 * vel; // rows per ms, smoothed
@@ -2251,7 +2267,7 @@
       touchY = y; touchX = x; lastT = now;
       if (panned) vel = 0; else scrollRows(rows);
       ev.preventDefault();
-    }, { passive: false });
+    }, { passive: false, capture: true }); // before xterm's own handler
     box.addEventListener("touchend", () => {
       if (touchY === null) return;
       // Momentum only after a real flick, and not if the finger rested before lifting.
@@ -2268,22 +2284,26 @@
     }, { passive: true });
     v = { tab, box, term, fitAddon, ws: null, retry: 0, timer: null, closing: false, overlay: null, lastSize: "", grid: null };
     // The terminal size belongs to one device at a time; the others show that
-    // size as it is. This button moves the size to this device.
+    // size as it is. This button moves the size of every open tab to this device.
     const claim = el("button", "btn small grid-claim", "Fit to this screen");
-    claim.title = "Use this window's size for the terminal. Other devices then show it at this size.";
+    claim.title = "Use this window's size for all open tabs. Other devices then show them at this size.";
     claim.addEventListener("pointerdown", (ev) => ev.preventDefault()); // keep focus on the terminal
     claim.addEventListener("click", () => {
-      const d = fitAddon.proposeDimensions();
-      if (d && d.cols && d.rows && v.ws && v.ws.readyState === WebSocket.OPEN) v.ws.send(JSON.stringify({ type: "claim", cols: d.cols, rows: d.rows }));
+      const d = fitSize(v);
+      if (d) {
+        const msg = JSON.stringify({ type: "claim", cols: d.cols, rows: d.rows });
+        for (const o of state.views.values()) if (o.ws && o.ws.readyState === WebSocket.OPEN) o.ws.send(msg);
+      }
       term.focus();
     });
     box.appendChild(claim);
     // The box scrolls when it pans a larger size; keep its controls in view.
-    box.addEventListener("scroll", () => {
+    v.pin = () => {
       const shift = "translate(" + box.scrollLeft + "px," + box.scrollTop + "px)";
       claim.style.transform = shift;
       if (v.overlay) v.overlay.style.transform = shift;
-    }, { passive: true });
+    };
+    box.addEventListener("scroll", v.pin, { passive: true });
     term.onData((d) => {
       if (ime) {
         // Plain text comes from the input listener; keys (Enter, arrows, Backspace, paste) pass.
@@ -2367,6 +2387,7 @@
     const text = await res.text();
     let data = null;
     if (text) { try { data = JSON.parse(text); } catch (e) { data = { error: text.trim() }; } }
+    checkAuth(res, data, "/api/drops");
     if (!res.ok) {
       const code = data && data.error;
       if (code === "drop_too_large") throw new Error("\"" + file.name + "\" is larger than 64 MB and was not stored.");
@@ -2403,13 +2424,34 @@
     return s ? s === "on" : !narrow();
   }
 
+  // A phone held upright has too few columns for readable output: there the terminal
+  // gets twice the width of the screen and is panned sideways.
+  const PHONE_WIDTHS = 2;
+  const coarseMq = matchMedia("(pointer: coarse)");
+  function wideFit() { return narrow() && coarseMq.matches; }
+  // The size "Fit to this screen" gives the terminal, or null while it cannot be measured.
+  function fitSize(v) {
+    const d = v.fitAddon.proposeDimensions();
+    if (!d || !d.cols || !d.rows) return null;
+    if (wideFit()) {
+      // Measured by xterm, as in the fit addon; the element of a hidden tab still has its old width.
+      const cell = v.term._core._renderService.dimensions.css.cell.width;
+      if (cell) d.cols = Math.ceil(PHONE_WIDTHS * v.box.clientWidth / cell);
+    }
+    return d;
+  }
+
   function applyGrid(v, g) {
     v.grid = g;
     // The size the terminal really has now; fit() sends only when ours differs from it.
     v.lastSize = g.cols + "x" + g.rows;
-    v.box.classList.toggle("grid-locked", !g.owner && (g.owned || !autoFit()));
-    if (!v.box.classList.contains("grid-locked")) { v.box.scrollLeft = 0; v.box.scrollTop = 0; }
-    if (drivesSize(v)) { fit(v); return; }
+    const wasLocked = v.box.classList.contains("grid-locked");
+    const locked = v.box.classList.toggle("grid-locked", !g.owner && (g.owned || !autoFit()));
+    // Only on this change: a wide terminal keeps its sideways position when its size is confirmed.
+    if (locked) v.box.classList.remove("wide");
+    if (wasLocked && !locked) { v.box.scrollLeft = 0; v.box.scrollTop = 0; }
+    // A hidden tab cannot be measured; it takes the size the server reports.
+    if (drivesSize(v) && !v.box.classList.contains("hidden")) { fit(v); return; }
     if (v.term.cols !== g.cols || v.term.rows !== g.rows) v.term.resize(g.cols, g.rows);
   }
 
@@ -2425,12 +2467,17 @@
   }
   function fit(v) {
     if (v.box.classList.contains("hidden") || !v.box.clientWidth) return;
+    const wide = drivesSize(v) && wideFit();
+    v.box.classList.toggle("wide", wide);
     if (!drivesSize(v)) {
       if (v.grid && (v.term.cols !== v.grid.cols || v.term.rows !== v.grid.rows)) v.term.resize(v.grid.cols, v.grid.rows);
       syncScroll(v);
       return;
     }
-    try { v.fitAddon.fit(); } catch (e) {}
+    try {
+      const d = wide ? fitSize(v) : null;
+      if (d) v.term.resize(d.cols, d.rows); else v.fitAddon.fit();
+    } catch (e) {}
     syncScroll(v);
     // The on-screen keyboard animates the height over many frames; resizing the
     // terminal on each one makes the program redraw mid-flight and leaves broken
@@ -2489,7 +2536,7 @@
           const cur = state.views.get(v.tab.id);
           if (cur === v && v.tab.running && !v.ws) connect(v, false);
         } catch (e) {
-          if (!(e instanceof AuthError)) connect(v, false);
+          if (!(e instanceof AuthError) && !v.ws) connect(v, false);
         }
       }, delay);
     };
@@ -2502,7 +2549,7 @@
     if (!t.running) { text = "The process exited" + (t.exitCode !== undefined && t.exitCode !== null ? " with code " + t.exitCode : "") + "."; restart = true; }
     else if (!v.ws || v.ws.readyState !== WebSocket.OPEN) text = "Reconnecting to the console. The process keeps running on the server.";
     if (!text) { if (v.overlay) { v.overlay.remove(); v.overlay = null; } return; }
-    if (!v.overlay) { v.overlay = el("div", "term-overlay"); v.box.appendChild(v.overlay); }
+    if (!v.overlay) { v.overlay = el("div", "term-overlay"); v.box.appendChild(v.overlay); v.pin(); }
     v.overlay.textContent = "";
     v.overlay.appendChild(el("span", "", text));
     if (restart) {
@@ -2535,12 +2582,16 @@
   const vv = window.visualViewport;
   if (vv) {
     const syncKeyboard = () => {
-      const covered = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      // Pinch zoom also shrinks vv.height; times the scale it is the unzoomed
+      // height, so only the keyboard is left as a difference.
+      const covered = Math.max(0, window.innerHeight - vv.height * vv.scale - vv.offsetTop);
       document.documentElement.style.setProperty("--kb", (covered > 80 ? Math.round(covered) : 0) + "px");
       if (window.scrollY) window.scrollTo(0, 0);
     };
     vv.addEventListener("resize", syncKeyboard);
     vv.addEventListener("scroll", syncKeyboard);
+    // The browser can also scroll the page itself to reveal the cursor.
+    window.addEventListener("scroll", syncKeyboard, { passive: true });
     syncKeyboard();
   }
 
