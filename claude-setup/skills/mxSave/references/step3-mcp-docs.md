@@ -49,24 +49,25 @@ Check WFs whose title starts with "Ad-hoc:":
 - **Decision:** Status `proposed` for >30 days without change→warning (don't auto-archive)
 - Collect→`mx_batch_update(items='[{"doc_id":X,"status":"archived","change_reason":"auto-cleanup: all tasks/ACs completed"}, ...]')`
 - ⚡ Only for clearly completed docs. Mixed checkboxes→leave open.
-- Output: `Archived: <N> Plans, <M> Specs. <K> stale Decisions (warning).`
+- Output: `Archived: <N> Plans, <M> Specs. <K> stale Decisions (warning).` plus, when N+M > 0, `Archived ids: plan#<id>, spec#<id>, ...` — Main needs the ids for the "Linked-items net" below.
 
 **FR/BR Closure-Sweep (the FR/BR closure gap, content-reference-driven, Main-context):**
 FR/BR are NOT FS-anchor-capable (no checkbox / impl-target — see `~/.claude/skills/_shared/fs-anchor.md` doc_type table), so the plan/spec Stale-Sweep above cannot touch them. Without a closure trigger, fixed FR/BR stay `status=active` forever and re-surface as open backlog (re-investigation token waste). Signal instead: **the session that fixed them already knows the ID** — no svn blame, no code-scan.
-- ⚡ Skip entire block if `!mcp_available` OR `--loop` mode (interactive prompt).
-- Collect `#IDs` this session explicitly discussed as **fixed / shipped / committed / closed / done** — sources: chat decisions of THIS session + the Step-2 status.md/CLAUDE.md edits (both available before Step 3) + ids from a `Backlog re-audit` result shown in THIS session (resume background agent, rows with `file:line` only, incl. `claim changed` rows; rules: `~/.claude/skills/_shared/backlog-hygiene.md`). Do NOT infer from code; only IDs the session actually named or that list showed.
+- ⚡ Skip entire block if `!mcp_available` OR `--loop` mode (nobody reads the per-item lines there), except the two bullets marked "also in `--loop`".
+- Collect `#IDs` this session explicitly discussed as **fixed / shipped / committed / closed / done** — sources: chat decisions of THIS session + the Step-2 status.md/CLAUDE.md edits (both available before Step 3) + ids from a `Backlog re-audit` result shown in THIS session (resume background agent, rows with `file:line` only, incl. `claim changed` rows; rules: `~/.claude/skills/_shared/backlog-hygiene.md`) + every id the user gave an instruction for (close, leave open, still testing). Do NOT infer from code; only IDs the session actually named or that list showed.
 - ⚡ **Re-audit stamp (own step, runs whether or not ids were collected; skipped only by `!mcp_available` / `--loop`):** a `Backlog re-audit` result was shown in THIS session (rows or not) AND the plan/spec part is settled (its result was shown too, OR the due-check kept 0 docs so no second agent was due) → `mx_set_env(project, key='BACKLOG_REAUDIT_AT', env_value=<today_utc>)` (param `env_value`). Second agent due but not spawned or not returned → no stamp, the re-audit re-runs on the next resume. Only here — never at spawn time.
-- ∅collected IDs → skip the rest of this block silently (do not scan the whole backlog).
-- `mx_batch_detail(doc_ids=[...])` (max 10/call, iterate) → keep only `doc_type ∈ {feature_request, bugreport, todo}` AND `status='active'` (already-archived → drop silently, no re-archive).
-- Bundle up to 4 per `AskUserQuestion`: `<type>#<id>: <title>` + `evidence: <session-reference>` + options `archive` / `pending-verify` (built, only a test is open) / `keep`. NEVER auto-archive without confirm (an ID named in passing may not be truly closed).
-  - `archive` → `mx_update_doc(doc_id, status='archived', change_reason='mxSave FR/BR closure-sweep: fixed/shipped this session')`
+- ∅collected IDs → skip the decision bullets below silently (do not scan the whole backlog); the "Held items" and "Linked-items net" bullets still run.
+- `mx_batch_detail(doc_ids=[...])` (max 10/call, iterate) → keep only `doc_type ∈ {feature_request, bugreport, todo}` AND status not `archived`/`superseded` (those → drop silently, no re-archive).
+- ⚡ Decide each item per `~/.claude/skills/_shared/backlog-hygiene.md` "Closure decision" (Told / Proven / Built / Doubt). Do not restate the conditions here. Only `Doubt` items are asked: bundle up to 4 per `AskUserQuestion`: `<type>#<id>: <title>` + `evidence: <session-reference>` + why it is in doubt + options `archive` / `pending-verify` (built, only a test is open) / `keep`. 0 doubt → no question.
+  - `archive` → `mx_update_doc(doc_id, status='archived', change_reason='mxSave closure: <told|proven|confirmed> - <evidence>')`
   - `pending-verify` → set BOTH marker parts per `~/.claude/skills/_shared/backlog-hygiene.md` (tag + dated line), status stays `active`.
-  - `keep` → no-op (keep open this session).
-- Output: `FR/BR-Closure: <Y> archived, <P> pending-verify (of <C> session-referenced candidates)`. Silent if ∅candidates.
-- ⚡ **Linked-items net (runs also in `--loop`, no prompt):** plans/specs archived in THIS session (tool returns + Step 3 Stale-Sweep) → run `~/.claude/skills/_shared/backlog-hygiene.md` "Plan/Spec -> FR/BR link" Mark-on-archive rule for each. Skip only if `!mcp_available`. Output as defined there.
+  - `keep` → stays open; tag `fixed-pending-verify` set → remove it.
+- ⚡ **Held items (after the decisions, also in `--loop`, no prompt):** ids from `hold_ids` that are active. A user instruction not carried out yet (happens in `--loop`, where the decisions are skipped) → carry it out per "Closure decision" row `Told` and print its line. Else, if still tagged `fixed-pending-verify`: the last date line is missing or older than today → append a new one dated today (`fixed-pending-verify since <today_utc> (worked on this session)`). Never archive here without an explicit user instruction.
+- Output: the per-item lines from "Closure decision", then `FR/BR-Closure: <Y> archived, <P> pending-verify, <Q> asked (of <C> session-referenced candidates)`. Silent if ∅candidates.
+- ⚡ **Linked-items net (also in `--loop`, no prompt):** plans/specs archived in THIS session (tool returns + Step 3 Stale-Sweep + the `Archived ids` line of the Step 3 subagent) → run `~/.claude/skills/_shared/backlog-hygiene.md` "Plan/Spec -> FR/BR link" Mark-on-archive rule for each. Skip only if `!mcp_available`. Output as defined there.
 
 **Backlog auto-close + stale count (every run, incl. `--loop`, no prompt):**
-Read `~/.claude/skills/_shared/backlog-hygiene.md` and run its "Auto-close" block verbatim (this step is its single locus), then its stale count (reuse the auto-close tag search ids; one extra `mx_search` for the active list). Skip if `!mcp_available`. Output lines exactly as defined there, silent if 0.
+Read `~/.claude/skills/_shared/backlog-hygiene.md` and run its "Auto-close" block verbatim (this step is its single locus; skip the `hold_ids` from the spawn prompt, no list passed → print `auto-close skipped: no hold_ids passed` and do not run it), then its stale count (reuse the auto-close tag search ids; one extra `mx_search` for the active list). Skip if `!mcp_available`. Output lines exactly as defined there, silent if 0.
 
 **Extract lesson candidates (Auto-Learn, AnsatzC-compliant):**
 Derive lesson candidates from chat history:

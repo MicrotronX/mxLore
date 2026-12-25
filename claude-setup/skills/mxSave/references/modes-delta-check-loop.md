@@ -20,6 +20,7 @@ A save is rarely the last step of a session. Writes after it leave `last_save` a
 **Routing (default run with no flags, before Step 1; `--loop` never routes here):** needs `mcp_available`, then:
 - `state.last_save_session_id == state.session_id` (the note belongs to this session; field absent → false).
 - `mx_session_delta(project, since=state.last_save, limit=50)` returns `total_changes <= 5` with empty `warnings`, and `state.state_deltas == 0`.
+- No user instruction about an FR/BR/todo (close, still testing, leave open) from this session is still waiting to be carried out: only the full save runs the closure sweep.
 
 All true → re-stamp. Else → full save. `--restamp` with a note from another session → full save, with one line saying why. `total_changes == 0` and no local edits since the save → output `mxSave: nothing since last save`; the only write is deleting `subagent_ran_since_save` if present.
 
@@ -32,7 +33,7 @@ All true → re-stamp. Else → full save. `--restamp` with a note from another 
 
 ## Loop Mode (--loop or /loop context)
 
-**Idempotency:** `mx_session_delta(project, since=<state.last_save>, limit=1)` → `total_changes` (⚡ NOT `session_id`: that cutoff is the session's `started_at`, so after the first loop save `total_changes>=1` forever; `last_save` is true UTC). Missing/unparseable `last_save` → skip check, normal save. ⚡ `limit=1` is CORRECT here: this is a boolean `==0` test, and `total_changes==0` iff zero rows match on every server build. Contrast Step 6, whose `total_changes` the Final Block reads as a MAGNITUDE and which therefore needs `limit=50`. **Step 4a always runs** (detects local-only divergence that produces no MCP activity); the Step-3 backlog auto-close block also always runs (deadlines pass without any MCP activity); Step 5 skipped on idempotent branch (nothing was saved there: it does NOT touch `last_save_deltas`, the `state_deltas` baseline or `last_save` — only the `unsynced`/`synced` flags); Step 4b reduced to a flag-persist write only (RMW; `unsynced`/`synced` flips from 4a, no summary/stamps/prune) so the next pass does not re-push.
+**Idempotency:** `mx_session_delta(project, since=<state.last_save>, limit=1)` → `total_changes` (⚡ NOT `session_id`: that cutoff is the session's `started_at`, so after the first loop save `total_changes>=1` forever; `last_save` is true UTC). Missing/unparseable `last_save` → skip check, normal save. ⚡ `limit=1` is CORRECT here: this is a boolean `==0` test, and `total_changes==0` iff zero rows match on every server build. Contrast Step 6, whose `total_changes` the Final Block reads as a MAGNITUDE and which therefore needs `limit=50`. **Step 4a always runs** (detects local-only divergence that produces no MCP activity); the Step-3 backlog auto-close block and the "Held items" bullet also always run (deadlines pass, and local-only work happens, without any MCP activity) — collect `hold_ids` first as in Execution Mode phase A, `none` if empty; Step 5 skipped on idempotent branch (nothing was saved there: it does NOT touch `last_save_deltas`, the `state_deltas` baseline or `last_save` — only the `unsynced`/`synced` flags); Step 4b reduced to a flag-persist write only (RMW; `unsynced`/`synced` flips from 4a, no summary/stamps/prune) so the next pass does not re-push.
 
 **Output decision (after Step 4a counters):**
 

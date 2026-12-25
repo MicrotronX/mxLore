@@ -36,5 +36,5 @@ Phased: Main 1,1b,2 → parallel A (3 bg-subagent sonnet + 4a Main) → Main 5 s
 - ⚡ Note sections `Quickstart after /clear`, `Blocked on me`, `Tooling gotchas + verify` never omitted; `status='active'`.
 - ⚡ NO internal reasoning in notes/summary; facts only, confirmed-implemented only.
 - ⚡ Batch-dismiss of findings forbidden; mxSave writes no verdicts.
-- ⚡ Prompts via AskUserQuestion; never auto-archive FR/BR/TODO — ONE exception: items carrying the complete `fixed-pending-verify` marker past its deadline (Step 3, rules in `~/.claude/skills/_shared/backlog-hygiene.md`).
+- ⚡ Prompts via AskUserQuestion. FR/BR/TODO closure asks only for real doubt; they are archived without a question in exactly two cases, rules in `~/.claude/skills/_shared/backlog-hygiene.md`: complete `fixed-pending-verify` marker past its deadline ("Auto-close"), or `Told`/`Proven` in the Step 3 closure sweep ("Closure decision").
 - ⚡ `--delta-check` is not a save.

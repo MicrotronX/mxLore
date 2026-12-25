@@ -100,7 +100,7 @@ Workflow stack (ID|Name|Step|Status), ad-hoc tasks (Note|Origin|Created), team a
 Active WF → next step; parked → oldest; ad-hoc by Bug→TODO→Feature→Next/Later; ∅stack → open items + heuristic ADR→/mxPlan | Plan→impl | Code→/mxDesignChecker | long session→/mxSave.
 
 ## Team Agents
-`TeamCreate` deferred (`ToolSearch select:TeamCreate`). ⚡ MCP-only access, NEVER `orchestrate-state.json`. → `references/team-agents.md`.
+Spawn with the normal Agent tool, without `name`. ⚡ MCP-only access, NEVER `orchestrate-state.json`. → `references/team-agents.md`.
 
 ## Auto-Invoke
 - Non-optional → auto-execute, step `done` + state + event. Optional → ?user (`skip` → `skipped`). Conditional → no match → `skipped`.

@@ -216,11 +216,12 @@ entirely from output).
 ## P15: Backlog Hygiene (DB, read-only)
 
 - **Rules + numbers:** `Read ~/.claude/skills/_shared/backlog-hygiene.md` (SSoT — do not restate deadlines here).
-- **Trigger:** the two searches defined there (tag search + active list), plus
+- **Trigger:** the searches defined there (tag search per type + active list), plus
   one `mx_batch_detail` over the tagged ids to read the marker line.
 - **Checks:**
   - Tag `fixed-pending-verify` without a parseable marker line -> `WARNING`
-    (will never auto-close).
+    (does not auto-close yet; the next mxSave
+    adds the missing date line and starts the full window).
   - Tagged items with a valid line -> `INFO` list `doc_id | type | days until auto-close`.
   - Stale untagged items (per SSoT) -> `WARNING` list
     `doc_id | type | days_since_content_change | title`, sorted oldest first,
@@ -230,4 +231,4 @@ entirely from output).
   mxSave (single locus). Field `days_since_content_change` missing -> skip the
   stale part silently.
 - **Loop mode:** counts only (`P15: <S> stale, <T> tagged, <B> broken marker`).
-- **Persistence:** Phase 3b note; Phase 4 bugreport only for broken markers.
+- **Persistence:** Phase 3b note only (a broken marker heals on the next mxSave).
