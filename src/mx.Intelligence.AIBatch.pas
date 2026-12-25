@@ -1687,7 +1687,8 @@ begin
       ExitCode: DWORD;
       hLogFile: THandle;
     begin
-      CmdLine := Format('"%s"%s -p "%s"', [ExePath, ModelArg, Prompt]);
+      // No transcript: hourly batch sessions would pile up among the user's own
+      CmdLine := Format('"%s"%s --no-session-persistence -p "%s"', [ExePath, ModelArg, Prompt]);
 
       // Create log file for stdout/stderr
       SA.nLength := SizeOf(SA);
