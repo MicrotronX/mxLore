@@ -40,6 +40,9 @@ func shQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// shellQuote quotes s as one argument for the shell that starts Claude.
+func shellQuote(s string) string { return shQuote(s) }
+
 // shellArgs builds argv (without argv[0]) for the login shell: an interactive
 // login shell for a plain terminal, or one running spec as its command. With
 // keepShell the shell is replaced by a fresh login shell once the command ends

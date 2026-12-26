@@ -25,6 +25,12 @@ For macOS see [macOS](#macos).
 Private data (config, certificate, sessions) lives in `%LOCALAPPDATA%\mxLoreOrchestrator`
 unless `--data` names another directory; never point it into a repository checkout.
 
+Claude tabs start with `--settings <data>/claude-hooks.json`. It adds a `SessionStart`
+and a `SessionEnd` hook through which Claude Code reports the session a tab runs, so a
+restart reopens the right one. Your own settings files are not changed. A
+`claudeCommand` that brings its own `--settings` gets no hooks; the orchestrator then
+takes the newest transcript in the project folder (without `claude -p` sessions).
+
 Sign-in uses an mxLore key (plus a TOTP code once 2FA is on). A self-signed TLS
 certificate (`cert.pem`, `key.pem`) is generated in the data directory. Open
 https://localhost:8443.

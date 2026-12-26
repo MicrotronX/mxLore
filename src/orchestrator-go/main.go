@@ -38,6 +38,10 @@ func defaultDataDir() string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == sessionHookArg {
+		runSessionHook(os.Stdin, os.Getenv(sessionFileEnv), os.Getppid())
+		return
+	}
 	dataDir := flag.String("data", "", dataDirHelp)
 	listen := flag.String("listen", "", "listen address, e.g. 127.0.0.1:8443 (persisted)")
 	recovery := flag.Bool("recovery", false, "print a one-time recovery key that signs in until this process exits")
@@ -153,6 +157,11 @@ func main() {
 	go auth.sweep()
 	tabs := NewTabManager(store)
 	tabs.logf = log.Printf
+	if exe, err := os.Executable(); err != nil {
+		log.Printf("session hooks off: %v", err)
+	} else if tabs.hooks, err = setupSessionHooks(dir, exe); err != nil {
+		log.Printf("session hooks off: %v", err)
+	}
 	upd := NewUpdater(tabs, store)
 	upd.logf = log.Printf
 	go upd.Run()

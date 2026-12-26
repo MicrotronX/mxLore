@@ -186,7 +186,16 @@ func (t *Tab) start() error {
 			t.mgr.log("tab %s (%s): %s", t.Title, t.ID, fmt.Sprintf(format, a...))
 		}
 	}
-	p, err := startProcess(spec, cols, rows, t.cwd, childEnv(), logf)
+	env := childEnv()
+	if spec.run && t.mgr != nil {
+		if a := t.mgr.hooks.arg(spec.claudeCmd); a != "" {
+			file := t.mgr.hooks.file(t.ID)
+			os.Remove(file) // the report of the previous process
+			spec.claudeArg += a
+			env = append(env, sessionFileEnv+"="+file)
+		}
+	}
+	p, err := startProcess(spec, cols, rows, t.cwd, env, logf)
 	if err != nil {
 		return err
 	}
@@ -514,6 +523,7 @@ type TabManager struct {
 	logf   func(format string, args ...any)
 	// shuttingDown stops auto-close so FastCloseAll leaves the workspace intact.
 	shuttingDown atomic.Bool
+	hooks        sessionHooks // set once before the first tab opens
 }
 
 func NewTabManager(store *Store) *TabManager { return &TabManager{store: store} }
@@ -621,6 +631,7 @@ func (m *TabManager) Close(id string) bool {
 	t.mu.Unlock()
 	t.kill()
 	t.life.Unlock()
+	os.Remove(m.hooks.file(t.ID))
 	t.closeViewers()
 	m.persistWorkspace()
 	return true
@@ -649,6 +660,7 @@ func (m *TabManager) closeIfGen(t *Tab, gen int) {
 		}
 	}
 	m.mu.Unlock()
+	os.Remove(m.hooks.file(t.ID))
 	t.closeViewers()
 	m.persistWorkspace()
 }
@@ -657,6 +669,9 @@ func (m *TabManager) Restart(id string) (*Tab, error) {
 	t := m.Get(id)
 	if t == nil {
 		return nil, errors.New("not found")
+	}
+	if i := t.info(); i.Running && isClaudeMode(i.Mode) {
+		m.updateSession(t) // a /clear or /resume since the last poll
 	}
 	t.life.Lock()
 	defer t.life.Unlock()
@@ -732,7 +747,7 @@ func (m *TabManager) trackSession(t *Tab, gen int) {
 	for {
 		time.Sleep(sessionPollInterval)
 		t.mu.Lock()
-		stop := t.closed || !t.Running || t.gen != gen
+		stop := t.closed || !t.Running || t.gen != gen || !isClaudeMode(t.Mode)
 		t.mu.Unlock()
 		if stop {
 			return
@@ -753,24 +768,43 @@ func (m *TabManager) refreshSessions() {
 	}
 }
 
-// updateSession sets the tab's session id to the session it writes to and persists a change.
-// Without a file written since the tab started, the stored id stays as it is.
+// updateSession sets the tab's session id to the session it runs and persists a change.
+// Claude's own report (sessionhook.go) decides while its process runs. Without one
+// (hooks off, or Claude started by hand in the tab's shell) the newest transcript
+// written since then is taken; without such a file the stored id stays as it is.
 func (m *TabManager) updateSession(t *Tab) {
 	t.mu.Lock()
 	path, started := t.cwd, t.startedAt
 	t.mu.Unlock()
-	id := currentSession(path, started, m.ownedSessions(t))
+	r := readSessionReport(m.hooks.file(t.ID))
+	id, cleared := r.SessionID, r.Source == "clear"
+	if id == "" || r.Ended {
+		if r.Ended {
+			started = r.At
+		}
+		// A hooked tab that has not reported yet (trust dialog) proves no /clear.
+		id, cleared = currentSession(path, started, m.ownedSessions(t)), r.Ended || m.hooks.arg(t.claudeCmd) == ""
+	}
+	if id == "" {
+		// Claude exited and nothing newer runs: a /clear or /resume right before the
+		// exit may not have been polled, so the last report still counts.
+		id, cleared = r.SessionID, r.Source == "clear"
+	}
 	if id == "" {
 		return
 	}
 	t.mu.Lock()
+	if !isClaudeMode(t.Mode) { // released meanwhile, see releaseSession
+		t.mu.Unlock()
+		return
+	}
 	prev := t.SessionID
 	changed := prev != id
 	t.SessionID = id
 	t.mu.Unlock()
 	if changed {
-		// A new session id in a tab that already had one means /clear inside the tab.
-		if prev != "" {
+		// Without a report, a new session id in a tab that already had one is taken as /clear.
+		if prev != "" && cleared {
 			m.markProjectEnd(t.ProjectID, "clear")
 		}
 		m.persistWorkspace()
@@ -798,7 +832,8 @@ func (m *TabManager) ownedSessions(skip *Tab) map[string]bool {
 func (m *TabManager) OwnedSessions() map[string]bool { return m.ownedSessions(nil) }
 
 // RunningBySession returns the running tab that holds session id, or nil.
-// An empty id is no session: new, continue and shell tabs all carry "".
+// An empty id is no session: new, continue and shell tabs all carry "". A tab whose
+// Claude has exited is only a shell and does not count, see resumedByHand.
 func (m *TabManager) RunningBySession(id string) *Tab {
 	if id == "" {
 		return nil
@@ -806,12 +841,57 @@ func (m *TabManager) RunningBySession(id string) *Tab {
 	m.mu.Lock()
 	tabs := append([]*Tab(nil), m.tabs...)
 	m.mu.Unlock()
+	var exited *Tab
+	var end time.Time
 	for _, t := range tabs {
-		if i := t.info(); i.Running && i.SessionID == id {
+		if i := t.info(); !i.Running || i.SessionID != id {
+			continue
+		}
+		r := readSessionReport(m.hooks.file(t.ID))
+		if !r.Ended || r.SessionID != id {
 			return t
 		}
+		if exited == nil || r.At.After(end) {
+			exited, end = t, r.At
+		}
+	}
+	if exited != nil && resumedByHand(exited.cwd, id, end) {
+		return exited
 	}
 	return nil
+}
+
+// releaseSession takes session id away from every running tab but keep. openSession
+// calls it once keep runs the session: the others are shells whose Claude has exited,
+// and become shell tabs, so that a restart of one does not open the session again.
+func (m *TabManager) releaseSession(id string, keep *Tab) {
+	m.mu.Lock()
+	tabs := append([]*Tab(nil), m.tabs...)
+	m.mu.Unlock()
+	released := false
+	for _, t := range tabs {
+		if t == keep {
+			continue
+		}
+		t.life.Lock()
+		t.mu.Lock()
+		if t.Running && t.SessionID == id && isClaudeMode(t.Mode) {
+			t.Mode, t.SessionID = "shell", ""
+			released = true
+		}
+		t.mu.Unlock()
+		t.life.Unlock()
+	}
+	if released {
+		m.persistWorkspace()
+	}
+}
+
+// resumedByHand reports whether session id was written to after Claude reported its
+// end: the user then started Claude on it again in the tab's shell, without the hooks.
+// Claude writes the transcript before it reports the end; the margin is for slow disks.
+func resumedByHand(projectPath, id string, end time.Time) bool {
+	return claudeSessions(projectPath)[id].After(end.Add(5 * time.Second))
 }
 
 // ClearKept drops the save-closed entries once a restore has run.
@@ -1183,6 +1263,7 @@ func (m *TabManager) closeKeep(t *Tab) {
 	t.mu.Unlock()
 	t.kill()
 	t.life.Unlock()
+	os.Remove(m.hooks.file(t.ID))
 	t.closeViewers()
 	m.persistWorkspace()
 }
@@ -1312,6 +1393,7 @@ var sessionMarkerEnv = map[string]bool{
 	"CLAUDE_CODE_MESSAGING_TOKEN":  true,
 	"CLAUDE_EFFORT":                true,
 	"CLAUDE_PID":                   true,
+	sessionFileEnv:                 true,
 }
 
 func childEnv() []string {

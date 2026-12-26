@@ -507,6 +507,9 @@ func (s *Server) openSession(p Project, mode, sessionID string) (t *Tab, running
 		}
 	}
 	t, err = s.tabs.Open(p, mode, sessionID)
+	if err == nil && mode == "resume" {
+		s.tabs.releaseSession(sessionID, t)
+	}
 	return t, false, err
 }
 
