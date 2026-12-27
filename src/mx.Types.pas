@@ -349,12 +349,10 @@ const
   MXAI_SCHEMA_VERSION = '1.0.0';
   MXAI_CONNECTION_DEF = 'MXAI_KNOWLEDGE';
 
-  // Cross-platform proxy binaries (Go-Port src/proxy-go). macOS binaries are
-  // distributed as GitHub release assets, NOT served by this server, so we
-  // expose URLs from a dedicated "proxy-bin" release (kept off "Latest") in
-  // mx_ping. install-proxy.sh picks the right one by uname; no per-mac sha256
-  // because the server does not host these files (size-check fallback applies).
-  // Windows keeps the server-hosted proxy_download_url (Delphi proxy).
+  // macOS proxy binaries (Go-Port src/proxy-go). The server delivers them
+  // itself with a sha256 (Spec#24986). These GitHub URLs ("proxy-bin" release)
+  // are only the fallback when a file is missing here or no external admin URL
+  // is set; mx_ping then sends no sha256 and install-proxy.sh asks first.
   MXAI_PROXY_URL_DARWIN_ARM64 =
     'https://github.com/MicrotronX/mxLore/releases/download/proxy-bin/mxMCPProxy-darwin-arm64';
   MXAI_PROXY_URL_DARWIN_AMD64 =
@@ -396,6 +394,7 @@ const
 
 var
   MXAI_SETUP_VERSION: string;  // Set from INI at boot (Spec#1302)
+  MXAI_SETUP_SHA256: string;   // Skill bundle of MXAI_SETUP_VERSION, lowercase hex; '' = not set or invalid (Spec#24986)
   MXAI_ADMIN_PORT: Integer;    // Set from INI at boot (for mx_ping)
 
 implementation

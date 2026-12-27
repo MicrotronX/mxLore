@@ -75,3 +75,6 @@ docs/session-*.md
 
 # Served orchestrator files (refreshed by src/orchestrator-go/build.sh)
 /orchestrator/
+
+# Served macOS proxies (refreshed by build-release.sh)
+/claude-setup/proxy/darwin/

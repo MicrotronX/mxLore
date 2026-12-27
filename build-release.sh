@@ -36,6 +36,21 @@ cp "${SRCDIR}/mxLoreMCPGui.exe"  "${OUTDIR}/"
 # Proxy
 cp "${SRCDIR}/claude-setup/proxy/mxMCPProxy.exe" "${OUTDIR}/"
 
+# macOS proxies: served by this server with a sha256. Built on demand into
+# src/proxy-go/bin; the version must match the Go source. Also refreshed in
+# claude-setup/, where a server started from this checkout looks for them.
+PROXY_GO="${SRCDIR}/src/proxy-go"
+PROXY_GO_VER=$(sed -n 's/^const proxyVersion = "\(.*\)".*/\1/p' "${PROXY_GO}/main.go" | tr -d '\r')
+[ -n "${PROXY_GO_VER}" ] || { echo "ERROR: proxyVersion not found in ${PROXY_GO}/main.go"; exit 1; }
+mkdir -p "${OUTDIR}/claude-setup/proxy/darwin" "${SRCDIR}/claude-setup/proxy/darwin" || exit 1
+for arch in arm64 amd64; do
+  f="mxMCPProxy-darwin-${arch}"
+  [ -f "${PROXY_GO}/bin/${f}" ] || { echo "ERROR: missing ${PROXY_GO}/bin/${f}"; exit 1; }
+  grep -aqF "${PROXY_GO_VER}" "${PROXY_GO}/bin/${f}" || { echo "ERROR: ${f} is not version ${PROXY_GO_VER}"; exit 1; }
+  cp "${PROXY_GO}/bin/${f}" "${OUTDIR}/claude-setup/proxy/darwin/" || { echo "ERROR: copy failed: ${f}"; exit 1; }
+  cp "${PROXY_GO}/bin/${f}" "${SRCDIR}/claude-setup/proxy/darwin/" || { echo "ERROR: copy failed: ${f}"; exit 1; }
+done
+
 # Orchestrator (browser terminal tabs for Claude Code)
 mkdir -p "${OUTDIR}/orchestrator" || { echo "ERROR: cannot create ${OUTDIR}/orchestrator"; exit 1; }
 cp "${ORCH_EXE}"                         "${OUTDIR}/orchestrator/" || { echo "ERROR: copy failed: ${ORCH_EXE}"; exit 1; }

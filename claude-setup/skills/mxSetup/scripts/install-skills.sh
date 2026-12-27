@@ -24,15 +24,43 @@ if [ -z "${MXLORE_INSTALL_RELOCATED:-}" ]; then
 fi
 # (the EXIT trap below removes the copy together with the download tmp files)
 
-# REPO_REF: default "main" (HEAD). Override with REPO_REF=<branch> or REPO_REF=<tag>
-# (e.g. v2.4.0) to pin; branch is tried first, then tag.
-# TODO(release-tagging): once mxLore-skills cuts release tags, change default
-# REPO_REF to the latest tag so new installs get a pinned, verified snapshot
-# instead of mutable main HEAD.
-REPO_REF="${REPO_REF:-main}"
-REPO_BASE="https://github.com/MicrotronX/mxLore-skills/archive"
+# What gets installed is decided by the mxLore server, not by GitHub:
+#   SETUP_VERSION + SETUP_SHA256  from mx_ping (setup_version, setup_sha256).
+#     Downloads the release file of exactly that version and compares its SHA-256.
+#   ALLOW_UNVERIFIED=1            installs without a checksum. Only after the
+#     developer agreed; /mxSetup asks when this script exits with code 4.
+# Overrides (they need SETUP_SHA256 or ALLOW_UNVERIFIED=1 as well):
+#   REPO_REF=<branch|tag>  REPO_URL=<https url of a zip>
+# Exit codes: 2 = bad input or bundle, 3 = checksum/zip rejected, 4 = no checksum.
+REPO_WEB="https://github.com/MicrotronX/mxLore-skills"
+REPO_BASE="$REPO_WEB/archive"
 CLAUDE_HOME="${CLAUDE_HOME:-$HOME/.claude}"
-CLAUDE_MD_STAGE="${CLAUDE_MD_STAGE:-/tmp/mxLore-skills-CLAUDE.md}"
+CLAUDE_MD_STAGE="${CLAUDE_MD_STAGE:-$CLAUDE_HOME/mxLore-skills-CLAUDE.md}"
+SETUP_VERSION="${SETUP_VERSION:-}"
+SETUP_SHA256="$(printf '%s' "${SETUP_SHA256:-}" | tr 'A-F' 'a-f')"
+
+# The relocated copy is removed on every exit, also on the early ones below.
+trap 'rm -f "${MXLORE_INSTALL_SELF_COPY:-}"' EXIT
+
+if [ -n "$SETUP_SHA256" ]; then
+  if ! [[ "$SETUP_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: SETUP_SHA256 is not a SHA-256 (64 hex digits). Nothing installed." >&2
+    exit 2
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha_of() { sha256sum < "$1" | awk '{print $1}'; }
+  elif command -v shasum >/dev/null 2>&1; then
+    sha_of() { shasum -a 256 < "$1" | awk '{print $1}'; }
+  else
+    echo "ERROR: neither sha256sum nor shasum found, cannot verify the download. Nothing installed." >&2
+    exit 2
+  fi
+elif [ "${ALLOW_UNVERIFIED:-0}" != "1" ]; then
+  echo "STOP: no checksum for the skill package. Nothing installed." >&2
+  echo "  The mxLore server sent no setup_sha256 (older server, or SetupSha256 not set in its INI)." >&2
+  echo "  Ask the developer first; only if they agree, run again with ALLOW_UNVERIFIED=1." >&2
+  exit 4
+fi
 
 # Per-run unique TMP paths avoid parallel-invocation races (two /mxSetup --update
 # in flight would otherwise trample each other's /tmp/mxLore-skills dir).
@@ -53,25 +81,62 @@ trap 'rm -rf "$TMP_DIR" "$TMP_ZIP" 2>/dev/null || true; rm -f "${MXLORE_INSTALL_
 # HTTPS proto-pin (--proto =https --proto-redir =https) blocks any accidental
 # http:// fallback or redirect — GitHub archive URLs are always HTTPS, so a
 # non-HTTPS hop indicates MITM or misconfiguration and MUST abort.
-# REPO_URL (full override) is used as-is; otherwise try refs/heads/<ref>, then refs/tags/<ref>.
+# Source: REPO_URL as-is > REPO_REF (branch, then tag) > release of SETUP_VERSION
+# when there is a checksum for it > main (unverified, agreed by the developer).
 _curl_zip() { curl -fL --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 --connect-timeout 10 -o "$TMP_ZIP" "$1"; }
+EXPECT_VERSION=""
 if [ -n "${REPO_URL:-}" ]; then
   _curl_zip "$REPO_URL"
+elif [ -z "${REPO_REF:-}" ] && [ -n "$SETUP_SHA256" ]; then
+  if ! [[ "$SETUP_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+    echo "ERROR: SETUP_SHA256 needs a valid SETUP_VERSION (got '$SETUP_VERSION'). Nothing installed." >&2
+    exit 2
+  fi
+  EXPECT_VERSION="$SETUP_VERSION"
+  REPO_URL="$REPO_WEB/releases/download/setup-$SETUP_VERSION/mxLore-skills.zip"
+  _curl_zip "$REPO_URL" || {
+    echo "ERROR: download failed: $REPO_URL. Nothing installed." >&2
+    exit 1
+  }
 else
+  REPO_REF="${REPO_REF:-main}"
   REPO_URL="$REPO_BASE/refs/heads/${REPO_REF}.zip"
   _curl_zip "$REPO_URL" || { REPO_URL="$REPO_BASE/refs/tags/${REPO_REF}.zip"; _curl_zip "$REPO_URL"; }
 fi
-unzip -o "$TMP_ZIP" -d "$TMP_DIR" >/dev/null
 
-# zip-slip hardening: reject any extracted entry that could escape TMP_DIR
-# (symlinks or parent-traversal directory names). GitHub archive zips never
-# contain these, so any hit means either a compromised zip or a bug — abort.
-if find "$TMP_DIR" -lname '*' 2>/dev/null | grep -q .; then
-  echo "ERROR: zip contains symlinks — rejecting for safety" >&2
+# Checksum first: nothing reads the zip before it matches.
+if [ -n "$SETUP_SHA256" ]; then
+  _actual="$(sha_of "$TMP_ZIP")"
+  if [ "$_actual" != "$SETUP_SHA256" ]; then
+    echo "ERROR: SHA-256 mismatch for $REPO_URL" >&2
+    echo "  expected $SETUP_SHA256" >&2
+    echo "  got      $_actual" >&2
+    echo "  The file is not the one the mxLore server approved. Nothing installed." >&2
+    exit 3
+  fi
+  VERIFIED="verified (SHA-256 $_actual)"
+  unset _actual
+else
+  VERIFIED="NOT VERIFIED (no checksum, ALLOW_UNVERIFIED=1)"
+fi
+
+# Look at the entry names before unpacking: absolute paths, drive letters,
+# backslashes and ".." could write outside TMP_DIR. The bundle never has them.
+_entries="$(unzip -Z1 "$TMP_ZIP")" || { echo "ERROR: cannot read the zip. Nothing installed." >&2; exit 3; }
+if grep -E -q '^/|^[A-Za-z]:|\\|(^|/)\.\.(/|$)' <<< "$_entries"; then
+  echo "ERROR: zip contains unsafe paths. Nothing installed." >&2
   exit 3
 fi
-if find "$TMP_DIR" -name '..*' -type d 2>/dev/null | grep -q .; then
-  echo "ERROR: zip contains parent-traversal entries — rejecting for safety" >&2
+# Long listing: a symlink entry starts with "l" in the mode column
+_entries="$(unzip -Z "$TMP_ZIP")" || { echo "ERROR: cannot read the zip. Nothing installed." >&2; exit 3; }
+if grep -q '^l' <<< "$_entries"; then
+  echo "ERROR: zip contains symlinks. Nothing installed." >&2
+  exit 3
+fi
+unset _entries
+unzip -o "$TMP_ZIP" -d "$TMP_DIR" >/dev/null
+if [ -n "$(find "$TMP_DIR" -type l)" ]; then
+  echo "ERROR: zip contains symlinks. Nothing installed." >&2
   exit 3
 fi
 
@@ -84,6 +149,11 @@ if [ ${#_tops[@]} -ne 1 ] || [ ! -d "${_tops[0]}" ]; then
 fi
 SRC="${_tops[0]%/}"
 unset _tops
+
+if [ -n "$EXPECT_VERSION" ] && ! grep -qF "\"$EXPECT_VERSION\"" "$SRC/setup-version.json" 2>/dev/null; then
+  echo "ERROR: the package is not version $EXPECT_VERSION (setup-version.json differs). Nothing installed." >&2
+  exit 2
+fi
 
 # Retired hooks: files this bundle shipped once and has since withdrawn.
 # This script only REPORTS them. File deletion and settings.json registration
@@ -247,4 +317,5 @@ else
 fi
 
 echo "Done. Skills/hooks/reference installed from $REPO_URL; CLAUDE.md staged at $CLAUDE_MD_STAGE."
+echo "Package: $VERIFIED"
 echo "NOTE: hook FILES copied to $CLAUDE_HOME/hooks/, but settings.json hook REGISTRATION must be done by Claude Code (Phase 5b in /mxSetup) — install-skills.sh does NOT modify settings.json."

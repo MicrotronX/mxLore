@@ -55,13 +55,14 @@ const
   PAT_SMALL   = '[1-9]\d{0,3}';
   PAT_WEIGHT  = '0(\.\d+)?|1(\.0+)?';
   PAT_VERSION = '\d+(\.\d+)*';
+  PAT_SHA256  = '[0-9A-Fa-f]{64}';
   // DefaultModel and SelfSlug end up in the command line of the AI batch
   PAT_MODEL   = '[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]*';
   PAT_SLUG    = '[A-Za-z0-9][A-Za-z0-9._-]*';
   // Used inside an SQL list
   PAT_TYPES   = '[a-z_]+(,[a-z_]+)*';
 
-  SETTINGS: array[0..48] of TSettingDef = (
+  SETTINGS: array[0..49] of TSettingDef = (
     (Section: 'Database'; Key: 'Host'; Tier: stReadOnly; Pattern: ''),
     (Section: 'Database'; Key: 'Port'; Tier: stReadOnly; Pattern: ''),
     (Section: 'Database'; Key: 'Database'; Tier: stReadOnly; Pattern: ''),
@@ -73,6 +74,7 @@ const
     (Section: 'Server'; Key: 'Port'; Tier: stReadOnly; Pattern: ''),
     (Section: 'Server'; Key: 'MaxConnections'; Tier: stEditable; Pattern: PAT_SMALL),
     (Section: 'Server'; Key: 'SetupVersion'; Tier: stEditable; Pattern: PAT_VERSION),
+    (Section: 'Server'; Key: 'SetupSha256'; Tier: stEditable; Pattern: PAT_SHA256),
     (Section: 'Server'; Key: 'SelfSlug'; Tier: stEditable; Pattern: PAT_SLUG),
     (Section: 'Server'; Key: 'MinProxyVersion'; Tier: stEditable; Pattern: PAT_VERSION),
     (Section: 'Server'; Key: 'Enforce'; Tier: stEditable; Pattern: PAT_BOOL),

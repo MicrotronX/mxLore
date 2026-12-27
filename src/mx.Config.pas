@@ -21,6 +21,7 @@ type
     FServerPort: Integer;
     FMaxConnections: Integer;
     FSetupVersion: string;
+    FSetupSha256: string;
     // Limits
     FSessionTimeoutMinutes: Integer;
     // Security
@@ -76,6 +77,7 @@ type
     property ServerPort: Integer read FServerPort;
     property MaxConnections: Integer read FMaxConnections;
     property SetupVersion: string read FSetupVersion;
+    property SetupSha256: string read FSetupSha256; // raw INI value, checked at boot
     // Limits
     property SessionTimeoutMinutes: Integer read FSessionTimeoutMinutes;
     // Security
@@ -348,6 +350,7 @@ begin
     FServerPort     := Ini.ReadInteger('Server', 'Port', 8080);
     FMaxConnections := Ini.ReadInteger('Server', 'MaxConnections', 10);
     FSetupVersion   := Ini.ReadString('Server', 'SetupVersion', '');
+    FSetupSha256    := Trim(Ini.ReadString('Server', 'SetupSha256', ''));
     FSelfSlug       := Ini.ReadString('Server', 'SelfSlug', 'mxLore');
     FMinProxyVersion := Trim(Ini.ReadString('Server', 'MinProxyVersion', ''));
     FEnforceDeviceBinding := Ini.ReadBool('Server', 'Enforce', False);

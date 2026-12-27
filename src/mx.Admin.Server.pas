@@ -26,7 +26,8 @@ type
     function DownloadAllowed(const C: THttpServerContext): Boolean;
     procedure RouteRequest(const C: THttpServerContext;
       const ASegments: TArray<string>; const ASession: TMxAdminSession);
-    procedure HandleProxyDownload(const C: THttpServerContext);
+    procedure HandleProxyDownload(const C: THttpServerContext;
+      const AFile: string);
     procedure HandleOrchestratorDownload(const C: THttpServerContext;
       const AFile: string);
     function HasNoDevelopers: Boolean;
@@ -260,7 +261,12 @@ begin
   end;
 end;
 
-procedure TMxAdminApiModule.HandleProxyDownload(const C: THttpServerContext);
+// AFile = '' -> the Windows proxy; 'darwin-arm64' / 'darwin-amd64' -> the
+// macOS build (anything else resolves to '' -> 404).
+procedure TMxAdminApiModule.HandleProxyDownload(const C: THttpServerContext;
+  const AFile: string);
+const
+  DARWIN_PREFIX = 'darwin-';
 var
   ExePath: string;
 begin
@@ -268,13 +274,18 @@ begin
     Exit;
   // Search for proxy exe: exe dir, proxy/, claude-setup/proxy/
   // (shared resolver in mx.Tool.Read — keep single source)
-  ExePath := ResolveProxyExePath;
+  if AFile = '' then
+    ExePath := ResolveProxyExePath
+  else if AFile.StartsWith(DARWIN_PREFIX, True) then
+    ExePath := ResolveProxyDarwinPath(AFile.Substring(Length(DARWIN_PREFIX)))
+  else
+    ExePath := '';
   if ExePath = '' then
   begin
     MxSendError(C, 404, 'proxy_not_found');
     Exit;
   end;
-  MxStreamFileDownload(C, ExePath, 'mxMCPProxy.exe');
+  MxStreamFileDownload(C, ExePath, ExtractFileName(ExePath));
 end;
 
 // AFile = '' -> the EXE; else one name of ORCHESTRATOR_EXTRA_FILES (anything
@@ -351,7 +362,14 @@ begin
     if (Length(Segments) = 2) and SameText(Segments[0], 'download') and
        SameText(Segments[1], 'proxy') and (C.Request.MethodType = THttpMethod.Get) then
     begin
-      HandleProxyDownload(C);
+      HandleProxyDownload(C, '');
+      Exit;
+    end;
+    // /api/download/proxy/darwin-<arch>: macOS proxy (Spec#24986)
+    if (Length(Segments) = 3) and SameText(Segments[0], 'download') and
+       SameText(Segments[1], 'proxy') and (C.Request.MethodType = THttpMethod.Get) then
+    begin
+      HandleProxyDownload(C, Segments[2]);
       Exit;
     end;
     if (Length(Segments) = 2) and SameText(Segments[0], 'download') and

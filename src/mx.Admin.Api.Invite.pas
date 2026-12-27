@@ -431,6 +431,12 @@ begin
       Json.AddPair('api_key_cleared', TJSONBool.Create(True));  // post-confirm state
     Json.AddPair('expires_at',
       FormatDateTime('yyyy-mm-dd"T"hh:nn:ss"Z"', Result.Invite.ExpiresAt));
+    // Connect page builds a checked install command from these two
+    if MXAI_SETUP_SHA256 <> '' then
+    begin
+      Json.AddPair('setup_version', MXAI_SETUP_VERSION);
+      Json.AddPair('setup_sha256', MXAI_SETUP_SHA256);
+    end;
     MxSendJson(C, 200, Json);
   finally
     Json.Free;

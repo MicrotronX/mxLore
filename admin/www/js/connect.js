@@ -137,6 +137,13 @@
     var mxsetupCmd = '/mxSetup ' + (apiKey || '<api-key>');
     setText('mxsetup-cmd', mxsetupCmd);
 
+    var bootstrapCmd = buildVerifiedBootstrap(data.setup_version, data.setup_sha256);
+    if (bootstrapCmd) {
+      setText('bootstrap-cmd', bootstrapCmd);
+      var unverified = document.getElementById('bootstrap-unverified');
+      if (unverified) unverified.classList.add('hidden');
+    }
+
     // --- Claude Desktop tab ---
     var urlWithKey = buildUrlWithKey(mcpUrl, apiKey);
     setText('desktop-url', urlWithKey);
@@ -161,6 +168,20 @@
     // --- Other / Raw values ---
     setText('other-url', mcpUrl || '(not configured — ask admin)');
     setText('other-key', apiKey || '(already confirmed — ask admin for a new invite)');
+  }
+
+  // --- Install command that checks the download before unpacking it ---
+  // Returns '' when version or checksum is missing or malformed.
+  // sha256sum = Git Bash / Linux, shasum = macOS.
+  function buildVerifiedBootstrap(version, sha256) {
+    if (!/^[0-9]+(\.[0-9]+)*$/.test(version || '')) return '';
+    if (!/^[0-9a-f]{64}$/.test(sha256 || '')) return '';
+    var url = 'https://github.com/MicrotronX/mxLore-skills/releases/download/setup-' +
+      version + '/mxLore-skills.zip';
+    return 'd=$(mktemp -d) && curl -fL -o "$d/mx.zip" ' + url +
+      ' && if [ "$( (sha256sum "$d/mx.zip" 2>/dev/null || shasum -a 256 "$d/mx.zip") | cut -c1-64)" = "' + sha256 + '" ]' +
+      '; then unzip -q "$d/mx.zip" -d "$d/x" && mkdir -p ~/.claude/skills && cp -r "$d"/x/mxLore-skills/mx* "$d"/x/mxLore-skills/_shared ~/.claude/skills/ && echo "Skills installed"' +
+      '; else echo "Checksum mismatch, nothing installed"; fi; rm -rf "$d"';
   }
 
   // --- Build URL with ?api_key= query param, URL-encoded ---

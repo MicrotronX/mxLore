@@ -45,7 +45,7 @@ type
 implementation
 
 uses
-  System.IOUtils, System.DateUtils, System.Types,
+  System.IOUtils, System.DateUtils, System.Types, System.RegularExpressions,
   FireDAC.Comp.Client, FireDAC.Phys.MySQL,
   mx.Admin.Api.Global, mx.Tool.Fetch, mx.Logic.SelfUpdate, mx.Logic.AccessWrite;
 
@@ -191,6 +191,19 @@ begin
   else
     FLogger.Log(mlInfo, '[Auth] MinProxyVersion not set, Enforce=' +
       BoolToStr(FConfig.EnforceDeviceBinding, True) + ' (log-only in this build)');
+
+  // Spec#24986: checksum of the skill bundle that belongs to SetupVersion.
+  // Never pass on a broken value: clients then ask instead of failing.
+  MXAI_SETUP_SHA256 := '';
+  if FConfig.SetupSha256 <> '' then
+  begin
+    if not TRegEx.IsMatch(FConfig.SetupSha256, '\A[0-9A-Fa-f]{64}\z') then
+      FLogger.Log(mlWarning, '[Setup] SetupSha256 ignored: not a SHA-256 (64 hex digits)')
+    else if not TRegEx.IsMatch(MXAI_SETUP_VERSION, '\A[0-9]+(\.[0-9]+)*\z') then
+      FLogger.Log(mlWarning, '[Setup] SetupSha256 ignored: SetupVersion is missing or invalid')
+    else
+      MXAI_SETUP_SHA256 := LowerCase(FConfig.SetupSha256);
+  end;
 
   // 3. Database: auto-create if missing, then connect pool
   if SameText(FConfig.DBUsername, 'root') then

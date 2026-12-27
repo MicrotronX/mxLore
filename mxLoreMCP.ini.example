@@ -36,6 +36,12 @@ MaxConnections=10
 ; This server's own project name in the DB (auto-created on boot)
 SelfSlug=mxLore
 
+; Skill package that /mxSetup installs: version and its SHA-256, both from
+; https://github.com/MicrotronX/mxLore-skills/releases (setup-<version>).
+; Without SetupSha256 /mxSetup asks before it installs an unverified package.
+SetupVersion=
+SetupSha256=
+
 ; Oldest accepted mxMCPProxy version (e.g. 1.0.11). Empty = no check.
 MinProxyVersion=
 ; 1 = reject device mismatch / outdated proxy, 0 = log only

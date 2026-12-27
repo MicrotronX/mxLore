@@ -30,6 +30,11 @@ function HandleGetRevision(const AParams: TJSONObject;
 // keep single source for the search order.
 function ResolveProxyExePath: string;
 
+// Resolves the macOS proxy for AArch 'arm64' or 'amd64' in
+// <ExeDir>\claude-setup\proxy\darwin\, '' if the name is unknown or the file
+// is missing. Served at /api/download/proxy/darwin-<arch>.
+function ResolveProxyDarwinPath(const AArch: string): string;
+
 // Resolves <ExeDir>\orchestrator\mxLoreOrchestrator.exe, '' if missing.
 // Shared with Admin orchestrator download (mx.Admin.Server).
 function ResolveOrchestratorExePath: string;
@@ -92,6 +97,18 @@ begin
     ExtractFilePath(ParamStr(0)) + 'claude-setup' + PathDelim + 'proxy' + PathDelim + 'mxMCPProxy.exe'] do
     if FileExists(SearchPath) then
       Exit(SearchPath);
+end;
+
+function ResolveProxyDarwinPath(const AArch: string): string;
+begin
+  Result := '';
+  // Fixed list: AArch comes from the request path
+  if not (SameText(AArch, 'arm64') or SameText(AArch, 'amd64')) then
+    Exit;
+  Result := ExtractFilePath(ParamStr(0)) + 'claude-setup' + PathDelim + 'proxy' +
+    PathDelim + 'darwin' + PathDelim + 'mxMCPProxy-darwin-' + LowerCase(AArch);
+  if not FileExists(Result) then
+    Result := '';
 end;
 
 function ResolveOrchestratorExePath: string;
@@ -245,6 +262,13 @@ begin
     Data.AddPair('schema_version', SchemaVersion);
     if MXAI_SETUP_VERSION <> '' then
       Data.AddPair('setup_version', MXAI_SETUP_VERSION);
+    // Skill bundle checksum; empty unless SetupVersion is valid too (boot check)
+    if MXAI_SETUP_SHA256 <> '' then
+      Data.AddPair('setup_sha256', MXAI_SETUP_SHA256);
+    // macOS proxies: GitHub fallback without sha256, replaced below when this
+    // server can deliver the file itself
+    var DarwinUrlArm64 := MXAI_PROXY_URL_DARWIN_ARM64;
+    var DarwinUrlAmd64 := MXAI_PROXY_URL_DARWIN_AMD64;
     if MXAI_ADMIN_PORT > 0 then
     begin
       Data.AddPair('admin_port', TJSONNumber.Create(MXAI_ADMIN_PORT));
@@ -277,6 +301,23 @@ begin
       var ProxySha := GetProxySha256;
       if ProxySha <> '' then
         Data.AddPair('proxy_sha256', ProxySha);
+      // A Mac is never this machine, so the localhost fallback is no use to it.
+      // install-proxy.sh refuses http for remote hosts: https only.
+      if ExtAdminUrl.StartsWith('https://', True) then
+      begin
+        var DarwinSha := GetFileSha256(ResolveProxyDarwinPath('arm64'));
+        if DarwinSha <> '' then
+        begin
+          DarwinUrlArm64 := BuildDownloadUrl(ExtAdminUrl, '/api/download/proxy/darwin-arm64');
+          Data.AddPair('proxy_sha256_darwin_arm64', DarwinSha);
+        end;
+        DarwinSha := GetFileSha256(ResolveProxyDarwinPath('amd64'));
+        if DarwinSha <> '' then
+        begin
+          DarwinUrlAmd64 := BuildDownloadUrl(ExtAdminUrl, '/api/download/proxy/darwin-amd64');
+          Data.AddPair('proxy_sha256_darwin_amd64', DarwinSha);
+        end;
+      end;
       // Orchestrator: offered only when the admin switched it on and the
       // file exists in the server directory.
       if IsOrchestratorOffered(AContext) then
@@ -307,11 +348,10 @@ begin
         end;
       end;
     end;
-    // Cross-platform proxy: macOS binaries (Go-Port) via GitHub release assets.
-    // Static "latest/download" URLs, always available (independent of admin_port).
-    // install-proxy.sh selects by uname -s/-m; Windows uses proxy_download_url above.
-    Data.AddPair('proxy_download_url_darwin_arm64', MXAI_PROXY_URL_DARWIN_ARM64);
-    Data.AddPair('proxy_download_url_darwin_amd64', MXAI_PROXY_URL_DARWIN_AMD64);
+    // Always sent. install-proxy.sh selects by uname -s/-m; Windows uses
+    // proxy_download_url above.
+    Data.AddPair('proxy_download_url_darwin_arm64', DarwinUrlArm64);
+    Data.AddPair('proxy_download_url_darwin_amd64', DarwinUrlAmd64);
     Data.AddPair('timestamp', FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Now));
 
     Result := MxSuccessResponse(Data);

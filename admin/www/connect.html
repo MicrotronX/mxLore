@@ -89,7 +89,11 @@
       <details class="details">
         <summary>What if I don't have <code>/mxSetup</code>?</summary>
         <p>
-          You haven't installed the mxLore skills yet. Run these two commands first:
+          You haven't installed the mxLore skills yet. Run this command first (on Windows in Git Bash):
+        </p>
+        <p id="bootstrap-unverified" class="notice">
+          <strong>Not verified.</strong> This server has no checksum for the skill package, so the
+          download cannot be checked. Your admin can set <code>SetupSha256</code> in the server settings.
         </p>
         <div class="code-box">
           <code id="bootstrap-cmd">curl -L -o /tmp/mx.zip https://github.com/MicrotronX/mxLore-skills/archive/main.zip &amp;&amp; unzip -o /tmp/mx.zip -d ~/.claude/skills-tmp &amp;&amp; cp -r ~/.claude/skills-tmp/mxLore-skills-main/mx* ~/.claude/skills/ &amp;&amp; rm -rf ~/.claude/skills-tmp /tmp/mx.zip</code>

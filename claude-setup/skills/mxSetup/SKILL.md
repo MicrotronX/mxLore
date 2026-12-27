@@ -41,16 +41,22 @@ claude mcp add -s user --transport http mxai-knowledge "<SERVER-URL>" --header "
 
 ⚡ **EXACT URL — DO NOT invent!** Source: `MicrotronX/mxLore-skills` (GitHub). !mxai-org !mxai-tech !other repos.
 
-Downloads the zip, extracts skills into `~/.claude/skills/`, hooks into `~/.claude/hooks/`, reference into `~/.claude/reference/`, stamps the bundle's `setup-version.json` into `~/.claude/setup-version.json` (client-side version tracking — `mx_session_start` reports it for the admin session view), and stages `CLAUDE.md` as `/tmp/mxLore-skills-CLAUDE.md` for Phase 5c:
+Downloads the zip, extracts skills into `~/.claude/skills/`, hooks into `~/.claude/hooks/`, reference into `~/.claude/reference/`, stamps the bundle's `setup-version.json` into `~/.claude/setup-version.json` (client-side version tracking — `mx_session_start` reports it for the admin session view), and stages `CLAUDE.md` as `~/.claude/mxLore-skills-CLAUDE.md` for Phase 5c. Version and checksum come from the `mx_ping` response, never from GitHub or from memory; field missing → leave the value empty:
 ```bash
+SETUP_VERSION="<setup_version>" SETUP_SHA256="<setup_sha256>" \
 bash ~/.claude/skills/mxSetup/scripts/install-skills.sh
 ```
+
+⚡ **Exit codes of `install-skills.sh` and `install-proxy.sh`:**
+- `4` = the server sent no checksum, nothing was installed. AskUserQuestion: "The mxLore server sent no checksum for <skill package | proxy>. Install it unverified?" with options `Do not install (Recommended)` | `Install unverified`. Only on the second answer run the same command again with `ALLOW_UNVERIFIED=1` in front. !set it without that answer, !reuse an answer for the other script or for a later run.
+- `3` = checksum mismatch or unsafe zip, nothing was installed. STOP, show the message, !retry, !`ALLOW_UNVERIFIED`. The file differs from the one the server approved: tell the user to ask the server admin (wrong `SetupSha256`, or a manipulated download).
+- Report "verified" or "NOT VERIFIED" from the script output in Phase 6.
 
 Phase 2+3 may run in parallel (independent downloads); Phase 4+5 remain sequential.
 
 ⚡ **Scope limit:** `install-skills.sh` copies hook FILES into `~/.claude/hooks/` but does **NOT** modify `~/.claude/settings.json`. Hook **registration** (`PreToolUse` / `PostToolUse` / `Stop` / etc. entries) happens in Phase 5b below — running `install-skills.sh` standalone leaves hook files on disk but inactive until settings.json is updated.
 
-Optional: `REPO_REF=v2.4.0 bash ~/.claude/skills/mxSetup/scripts/install-skills.sh` pins a branch or release tag (branch tried first, then tag; the extracted folder is detected, not computed) instead of `main` HEAD (default remains `main` until `mxLore-skills` cuts tagged releases).
+Default source = release file `setup-<version>` of the version the server names. Optional: `REPO_REF=<branch|tag>` in front installs that source archive instead (branch tried first, then tag); it needs a matching `SETUP_SHA256` or the exit-code-4 question like everything else.
 
 ⚡ !PowerShell !Invoke-WebRequest — always use curl+unzip in Bash (works everywhere).
 
@@ -58,15 +64,17 @@ Optional: `REPO_REF=v2.4.0 bash ~/.claude/skills/mxSetup/scripts/install-skills.
 
 1. **Collect download URLs** from the mx_ping response (the install script picks the right one by `uname` — you just forward all candidates):
    - `proxy_download_url` (+ `proxy_sha256`) — Windows, server-hosted Delphi proxy. Set when `admin_port > 0`.
-   - `proxy_download_url_darwin_arm64` — macOS Apple Silicon (GitHub release asset, size-checked).
-   - `proxy_download_url_darwin_amd64` — macOS Intel.
+   - `proxy_download_url_darwin_arm64` — macOS Apple Silicon (+ `proxy_sha256_darwin_arm64` when the server delivers it itself; without it the URL is the GitHub fallback).
+   - `proxy_download_url_darwin_amd64` — macOS Intel (+ `proxy_sha256_darwin_amd64`, same rule).
    - If none of these are present in mx_ping: warning, skip proxy install.
-2. Run the installer once with the candidates as env vars. It detects the platform via `uname`, installs to `~/.claude/mxMCPProxy.exe` (Windows) or `~/.claude/mxMCPProxy` (macOS, executable bit set), and verifies integrity (Windows: SHA256 if available; macOS: size >100KB — release assets carry no server-side sha256):
+2. Run the installer once with the candidates as env vars. It detects the platform via `uname`, installs to `~/.claude/mxMCPProxy.exe` (Windows) or `~/.claude/mxMCPProxy` (macOS, executable bit set), and verifies the SHA256. No checksum → exit 4, see the exit codes in Phase 2:
 ```bash
 PROXY_URL="<proxy_download_url>" \
-EXPECTED_SHA256="<proxy_sha256 or omit>" \
+EXPECTED_SHA256="<proxy_sha256 or empty>" \
 PROXY_URL_DARWIN_ARM64="<proxy_download_url_darwin_arm64 or omit>" \
+EXPECTED_SHA256_DARWIN_ARM64="<proxy_sha256_darwin_arm64 or empty>" \
 PROXY_URL_DARWIN_AMD64="<proxy_download_url_darwin_amd64 or omit>" \
+EXPECTED_SHA256_DARWIN_AMD64="<proxy_sha256_darwin_amd64 or empty>" \
 bash ~/.claude/skills/mxSetup/scripts/install-proxy.sh
 ```
 3. Create proxy INI (Write tool → `~/.claude/mxMCPProxy.ini`):
@@ -178,7 +186,7 @@ Shows: `<slug> | <model> | <context%> | <$cost> | <tasks>`. Reads slug from `CLA
 ```
 Manual `/compact` with unsaved work is blocked once ("run /mxSave first"); auto compact is not hooked (PreCompact output cannot reach the model: `systemMessage` is user-only, no `hookSpecificOutput`). **PostCompact: do NOT install** (cannot inject context; SessionStart `source=compact` re-briefs). See `references/dormant-precompact.md`.
 
-**5c. CLAUDE.md** — Use `/tmp/mxLore-skills-CLAUDE.md` (saved in Phase 2). Three-branch merge logic (no file / marker present / marker absent) — see `references/claude-md-merge.md` for details. Afterwards: `rm /tmp/mxLore-skills-CLAUDE.md`.
+**5c. CLAUDE.md** — Use `~/.claude/mxLore-skills-CLAUDE.md` (saved in Phase 2). Three-branch merge logic (no file / marker present / marker absent) — see `references/claude-md-merge.md` for details. Afterwards: `rm ~/.claude/mxLore-skills-CLAUDE.md`.
 
 **5d. Legacy agent-inbox buffer — remove, do not create.** Proxies before 1.0.9 mirrored pending agent messages into `~/.claude/agent_inbox/agent_inbox_<slug>.json` for the (now retired) hook. With proxy >= 1.0.9 the directory is dead weight: every message still pending on the server is delivered again by the new proxy through the session inbox, and every acked one is gone already — there is nothing to drain. After Phase 3 confirmed the proxy is >= 1.0.9: `rm -rf ~/.claude/agent_inbox`. Never run this while a proxy older than 1.0.9 is still registered (ordering rule below).
 
@@ -233,7 +241,7 @@ Every run also lists files in `hooks/` and `reference/` that the bundle does not
 - `--update-rules` — Re-runs Phase 2 (which downloads the full skills bundle) and Phase 5c (CLAUDE.md mx-rules marker merge). Skills + hooks get refreshed as collateral; if you want only the marker block updated without skill refresh, edit `~/.claude/CLAUDE.md` manually between the markers.
 
 ### `--update-proxy` (proxy binary swap only)
-Only re-runs Phase 3: `mx_ping()` → forward per-platform URLs → `install-proxy.sh` → replace `~/.claude/mxMCPProxy[.exe]` (the script picks Windows/macOS by `uname`). INI left untouched. Use when the server build moved ahead of the local proxy.
+Only re-runs Phase 3: `mx_ping()` → forward per-platform URLs + checksums → `install-proxy.sh` → replace `~/.claude/mxMCPProxy[.exe]` (the script picks Windows/macOS by `uname`). INI left untouched. Use when the server build moved ahead of the local proxy.
 
 ⚡ Stop the running proxy first (`taskkill /IM mxMCPProxy.exe /F` on Windows) — staging+mv mitigates file lock but a clean swap is more reliable.
 
