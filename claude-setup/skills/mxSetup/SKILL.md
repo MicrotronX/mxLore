@@ -192,6 +192,21 @@ Manual `/compact` with unsaved work is blocked once ("run /mxSave first"); auto 
 
 **5e. Duplicate claude.ai connector.** If `claude mcp list` shows BOTH the `mxai-knowledge` proxy entry AND an account-managed claude.ai connector for the same server (typically named `mxai knowledge web`), every tool exists twice and the connector bypasses the proxy (no session-inbox delivery, no agent polling). The CLI cannot remove an account-managed connector (`claude mcp remove` answers "No MCP server named … in user scope"), so print a warning with the manual step: disable or remove the connector in claude.ai → Settings → Connectors, then restart Claude Code.
 
+**5f. Claude Code telemetry (ask once, opt-in).** Two variables in the `env` block of `~/.claude/settings.json` stop usage metrics (`DISABLE_TELEMETRY`) and error reports (`DISABLE_ERROR_REPORTING`). They do not stop other traffic such as model requests or `/feedback`. Docs: code.claude.com/docs/en/data-usage and /env-vars.
+1. Check version and environment:
+```bash
+claude --version
+for v in DISABLE_TELEMETRY DISABLE_ERROR_REPORTING DO_NOT_TRACK CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC; do
+  if [ -n "$(printenv "$v")" ]; then echo "$v set"; else echo "$v unset"; fi
+done
+```
+   Version below 2.1.248 → do not ask, change nothing, report `not asked (update Claude Code first)`: with telemetry off, older versions have no messaging between local sessions, and the proxy delivers agent messages through it.
+   A variable counts as decided if its key exists in the `env` block (any value, also empty) or the check printed `set`. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set decides both. `DO_NOT_TRACK` with a true value (`1`) decides `DISABLE_TELEMETRY` only. Both decided → no question, no change.
+2. Else AskUserQuestion: "Turn off Claude Code usage metrics and error reports on this machine? Prompts and files still go to Anthropic, the model runs there. Side effect: some features that depend on feature flags can stop working, e.g. channels." Options `Turn off` | `Leave as is`. !choose for the user; no answer possible (unattended run) → change nothing, report `not asked`.
+3. Write only the undecided keys, create `env` if absent, !touch other keys: `Turn off` → `"1"`, `Leave as is` → `""` (an empty value means "not set" to Claude Code and records the answer, so later runs do not ask again). ⚡ Never write `"0"`: any non-empty value switches the reporting off.
+4. Takes full effect after a restart of every Claude Code session. To change the answer later: edit the two values, or delete both keys to be asked again on the next `--update`.
+5. Phase 6 reports metrics and error reports separately: `OFF` = non-empty value (also `"0"`) or covered by one of the two wider variables, `ON` = empty or missing. Add `(your choice)` only if the question was answered in this run, `(not asked)` if it was skipped.
+
 ### Phase 6: Done
 
 ```
@@ -207,6 +222,8 @@ Manual `/compact` with unsaved work is blocked once ("run /mxSave first"); auto 
 | Retired hooks absent | OK / FOUND |
 | Legacy agent_inbox dir absent | OK / REMOVED / SKIPPED (proxy < 1.0.9) |
 | claude.ai connector duplicate | NONE / WARN (remove in claude.ai) |
+| Claude Code usage metrics | OFF / ON (see 5f) |
+| Claude Code error reports | OFF / ON (see 5f) |
 | CLAUDE.md | OK |
 
 Next steps:
@@ -229,7 +246,7 @@ commit, tag and PR text.
 ## Update Modes
 
 ### `--update` (full refresh)
-Runs, in this order: Phase 2 (skills + hooks + reference from GitHub), the proxy version-check (same flow as Phase 3, download only if version differs), Phase 5 (config + `~/.claude/CLAUDE.md` mx-rules marker block, including 5b-Retired), and the orchestrator refresh: same mx_ping/platform gate as Phase 3 step 4, `MODE=update` + same env per platform → script updates only if `~/.claude/mxLoreOrchestrator.exe` (Windows) / `~/.claude/mxLoreOrchestrator` (macOS) exists AND its SHA256 differs; not installed → skip, !ask again. !kill the running orchestrator (terminal sessions die) — exit 0 → tell the user to restart it. Use after upstream `mxLore-skills` changes or when several things are out of date.
+Runs, in this order: Phase 2 (skills + hooks + reference from GitHub), the proxy version-check (same flow as Phase 3, download only if version differs), Phase 5 (config + `~/.claude/CLAUDE.md` mx-rules marker block, including 5b-Retired and the 5f question if still undecided), and the orchestrator refresh: same mx_ping/platform gate as Phase 3 step 4, `MODE=update` + same env per platform → script updates only if `~/.claude/mxLoreOrchestrator.exe` (Windows) / `~/.claude/mxLoreOrchestrator` (macOS) exists AND its SHA256 differs; not installed → skip, !ask again. !kill the running orchestrator (terminal sessions die) — exit 0 → tell the user to restart it. Use after upstream `mxLore-skills` changes or when several things are out of date.
 
 ⚡ **Ordering: proxy before retired-hook removal.** `mx_ping` exposes proxy *download URLs* (`proxy_download_url`, `proxy_download_url_darwin_arm64`, `proxy_download_url_darwin_amd64` — see Phase 3), NOT a version number to diff against the locally installed proxy, so an installed-vs-server version compare is not currently possible from `mx_ping` alone. Given that gap, treat the installed proxy as potentially older than 1.0.9 by default: run Phase 3 (proxy update) BEFORE Phase 5b-Retired (hook removal) in every `--update`. Reason: a proxy older than 1.0.9 still writes `agent_inbox_<slug>.json` files (the old buffer protocol); if the retired hook is removed first, nothing reads that buffer any more and messages sit pending until the next manual `mx_agent_inbox` call. Skills-without-proxy update is degraded (delayed delivery), never lost (the buffer still accumulates) — but the order still matters to avoid the degraded window.
 
