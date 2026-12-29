@@ -129,4 +129,11 @@ check "AC12 says so"                          grep -q "nothing installed" "$T/ou
 check "AC12 no command without checksum"      [ -z "$(cmd 9.9.9 '')" ]
 check "AC12 no command for a bad version"     [ -z "$(cmd '1; rm -rf x' "$GOOD")" ]
 
+# --- skill text ------------------------------------------------------------------
+# Claude Code runs !`text` (line start or after whitespace) and ```! blocks in a
+# SKILL.md as shell commands while loading it; a failing one aborts the skill.
+# No skill here uses that on purpose.
+grep -nE '(^|[[:space:]])!`|```!' "$ROOT"/claude-setup/skills/*/SKILL.md > "$T/out"; RC=$?
+check "no SKILL.md text runs as a shell command" [ "$RC" = 1 ]
+
 echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" = 0 ]

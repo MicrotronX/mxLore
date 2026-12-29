@@ -23,6 +23,11 @@ VERSION="$(git -C "$SKILLS" show HEAD:setup-version.json | sed -n 's/.*"version"
 [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]] || fail "no valid version in setup-version.json"
 TAG="setup-$VERSION"
 
+# Claude Code runs !`text` and ```! blocks in a SKILL.md as shell commands while
+# loading it; a failing one aborts the skill. No skill uses that on purpose.
+RC=0; git -C "$SKILLS" grep -nE '(^|[[:space:]])!`|```!' "$COMMIT" -- '*SKILL.md' || RC=$?
+[ "$RC" = 1 ] || fail "a SKILL.md contains text that runs as a shell command (see above), or the check failed (exit $RC)"
+
 if [ "$DRY" = 0 ]; then
   # Only what is public can be released
   REMOTE="$(git -C "$SKILLS" ls-remote origin refs/heads/main | cut -f1)"
