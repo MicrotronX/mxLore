@@ -12,6 +12,7 @@ Self-hosted MCP server that gives AI coding agents a persistent project memory. 
 - **Skill Evolution** — tracks which AI checker rules actually help, auto-tunes
 - **Institutional Memory** — lessons learned with recall, gate levels, graph-based knowledge links
 - **Multi-Agent** — agents exchange messages across projects via inboxes, and an assistant that is *waiting* gets woken the moment a message lands: no polling loop in the conversation, no token cost while idle, and messages no longer sit unread until someone happens to type ([details](#agent-wakeup))
+- **Browser terminal (optional)** — mxLoreOrchestrator runs your Claude Code sessions as browser tabs, one per project, on desktop and phone ([details](#browser-terminal))
 - **Admin UI** — web dashboard for team members, keys, projects, intelligence metrics
 - **Knowledge Graph** — explore documents and their links in the Admin UI, as a 2D graph or a 3D view
 - **One-click self-update** — the Admin UI shows a banner when a new GitHub release is out and installs it for you
@@ -118,6 +119,19 @@ mxLore pushes those messages through instead:
 Delivery is scoped per project: a session only ever sees messages for the project it is working on, never those of other projects sharing the same machine.
 
 Messages stay on the server until they are acknowledged, and `mx_agent_inbox` returns them at any time even if delivery was missed (older proxy, session not running, etc.).
+
+## Browser Terminal
+
+mxLoreOrchestrator is an optional companion program. It runs Claude Code sessions on your own machine and shows them as tabs in the browser.
+
+- **One tab per project**, usable from the desktop and the phone.
+- **Sessions keep running** when you close the browser. Open the page again and the tab continues where it was.
+- **Each tab remembers its own Claude session**, also after `/clear`, and can continue it after a restart.
+- **Sign-in with your mxLore key**, plus a TOTP code if you turn on two-factor sign-in. By default the page is reachable from the same machine only (`https://localhost:8443`).
+
+It runs on Windows (Windows 10 1809 / Server 2019 or later) and on Macs with Apple Silicon.
+
+**Install:** an admin turns on *Offer mxLoreOrchestrator to developers* in the Admin UI settings. After that, `/mxSetup` offers it and checks the download against the SHA-256 from your server. Details: [orchestrator README](src/orchestrator-go/README.md).
 
 ## Architecture
 
