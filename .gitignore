@@ -23,6 +23,11 @@ mxLoreMCP.ini
 *.ini
 !mxLoreMCP.ini.example
 
+# Private keys
+*.mxgk
+*.mxgk.*
+*.pem
+
 # Runtime
 logs/
 backups/
