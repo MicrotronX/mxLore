@@ -163,6 +163,9 @@ var
   // TryEnter -> 409 Conflict if already held. Single-process scope;
   // cross-process protection would need a named mutex, out of M3.
   gInstallLock   : TCriticalSection;
+  // The files are replaced but the new server did not start. This process
+  // then runs from the .old-<N> file, so another install cannot work.
+  gRestartNeeded : Boolean = False;
 
 procedure MxSelfUpdate_RegisterStopProc(AProc: TMxSelfUpdateStopProc);
 begin
@@ -1469,6 +1472,12 @@ begin
     UpdateLog('abort: self-update disabled');
     raise EMxError.Create('FORBIDDEN', 'self-update disabled in INI', 403);
   end;
+  if gRestartNeeded then
+  begin
+    UpdateLog('abort: files already updated, restart needed');
+    raise EMxError.Create('UPDATE_FAIL', 'The files are already updated. ' +
+      'Stop this server and start it again.', 409);
+  end;
 
   Info := MxSelfUpdate_Check(False);
   UpdateLog(Format('Check state=%s current=%d latest=%d zip=%s sig=%s',
@@ -1592,9 +1601,24 @@ begin
       Format('CreateProcess failed: %d', [GetLastError]), 500);
   end;
   UpdateLog('CreateProcess OK ChildPID=' + IntToStr(PI.dwProcessId));
+  // The new process waits for our log file, so it must still be alive here.
+  // If it is not, keep this server running and show the error instead of
+  // leaving nothing behind.
+  var ChildEnded := WaitForSingleObject(PI.hProcess, 1500) = WAIT_OBJECT_0;
+  var ChildExit: DWORD := 0;
+  if ChildEnded then
+    GetExitCodeProcess(PI.hProcess, ChildExit);
   CloseHandle(PI.hThread);
   CloseHandle(PI.hProcess);
-  UpdateLog('Pre-ExitProcess sleep 1500');
+  if ChildEnded then
+  begin
+    UpdateLog(Format('New process ended at once, exit code %d', [ChildExit]));
+    gRestartNeeded := True;
+    raise EMxError.Create('SPAWN_FAIL', Format('The files are updated, but the ' +
+      'new server stopped right after its start (exit code %d). The old ' +
+      'server is still running. Stop it and start the server by hand to see ' +
+      'the reason.', [ChildExit]), 500);
+  end;
 
   // Terminate parent via ExitProcess (Win32 kernel call).
   // We deliberately DO NOT call gStopProc or Halt — both are unsafe from
@@ -1604,7 +1628,6 @@ begin
   // ExitProcess kills the process at kernel level: all handles released,
   // no Delphi finalization, no thread unwinding. Child is DETACHED_PROCESS
   // so it survives; ports 8080/8081 are freed immediately.
-  Sleep(1500);
   UpdateLog('Pre-ExitProcess(0) — parent terminating NOW');
   // gInstallLock is intentionally NOT Leave'd here: ExitProcess kills
   // the process at kernel level; OS releases the CS handle. Finalization
@@ -1914,8 +1937,11 @@ begin
 
   gLastCheckLock.Enter;
   try
-    gLastCheckInfo.State        := usPostUpdateOk;
-    gLastCheckInfo.CurrentBuild := Marker.NewBuild;
+    // The admin UI takes a new CurrentBuild as proof of the restart, so only
+    // the new process may report success, not the one that replaced the files.
+    if MXAI_BUILD = Marker.NewBuild then
+      gLastCheckInfo.State      := usPostUpdateOk;
+    gLastCheckInfo.CurrentBuild := MXAI_BUILD;
     gLastCheckInfo.LatestBuild  := Marker.NewBuild;
     gHasCheckInfo := True;
   finally

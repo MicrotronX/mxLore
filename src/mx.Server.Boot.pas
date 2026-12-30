@@ -183,7 +183,8 @@ begin
   // 2. Logger (ConsoleOutput=False im GUI-Modus — kein Console-Handle)
   FLogger := TStructuredLogger.Create(FConfig.LogFile, FConfig.LogLevel,
     not FHost.IsGUIMode);
-  FLogger.Log(mlInfo, 'mxLoreMCP v' + MXAI_VERSION + ' starting');
+  FLogger.Log(mlInfo, 'mxLoreMCP v' + MXAI_VERSION + ' (build ' +
+    IntToStr(MXAI_BUILD) + ') starting');
   // Spec#17110 M1: read + log only, no rejection yet (M2 enforces)
   if FConfig.MinProxyVersion <> '' then
     FLogger.Log(mlInfo, '[Auth] MinProxyVersion=' + FConfig.MinProxyVersion +
