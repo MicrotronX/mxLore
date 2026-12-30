@@ -17,7 +17,10 @@ function check(name, ok, got) {
   if (ok) { pass++; console.log('PASS ' + name); }
   else { fail++; console.log('FAIL ' + name + '  got: ' + JSON.stringify(got).slice(0, 200)); }
 }
-async function rpc(method, params, headers) {
+function rpc(method, params, headers) {
+  return post(JSON.stringify({ jsonrpc: '2.0', id: 7, method, params }), headers);
+}
+async function post(body, headers) {
   const res = await fetch(url, {
     method: 'POST',
     headers: Object.assign({
@@ -25,7 +28,7 @@ async function rpc(method, params, headers) {
       'Accept': 'application/json, text/event-stream',
       'Authorization': 'Bearer ' + key
     }, headers || {}),
-    body: JSON.stringify({ jsonrpc: '2.0', id: 7, method, params })
+    body
   });
   const text = await res.text();
   let json = null;
@@ -80,6 +83,14 @@ const LATEST = '2025-11-25';
   r = await rpc('tools/call', { name: 'mx_does_not_exist', arguments: {} });
   check('AC6 unknown tool -> -32602',
     !!r.json && !!r.json.error && r.json.error.code === -32602, r.json);
+
+  // JSON-RPC 2.0, 5.1: broken JSON is a parse error, valid JSON that is no
+  // request object is an invalid request.
+  const code = x => x.json && x.json.error && x.json.error.code;
+  r = await post('{"jsonrpc":');
+  check('Broken JSON -> -32700', code(r) === -32700, r.text);
+  r = await post('[]');
+  check('Empty array -> -32600', code(r) === -32600, r.text);
 
   const tools = (list.json && list.json.result && list.json.result.tools) || [];
   const HINTS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'];
