@@ -14,6 +14,9 @@ Port=3306
 ; Database name (auto-created if it does not exist)
 Database=mxai_knowledge
 
+; root works, a user with rights on this database only is safer:
+;   CREATE USER 'mxlore'@'localhost' IDENTIFIED BY 'your_password';
+;   GRANT ALL ON mxai_knowledge.* TO 'mxlore'@'localhost';
 Username=root
 
 ; Set your MariaDB password here

@@ -23,7 +23,7 @@ Common issues when setting up or running mxLore.
 | **"Connection refused" on port 8080/8081** | Check Windows Firewall: allow inbound TCP for ports 8080 and 8081. For LAN access set `BindAddress=0.0.0.0` (and `AdminBindAddress=0.0.0.0` for the Admin UI), use the `http://+:port/` reservation and delete conflicting specific-address reservations. |
 | **Admin UI shows blank page** | Ensure the `admin/www/` folder with all HTML/CSS/JS files is in the same directory as the EXE. The server serves these files directly from that folder. |
 | **claude.ai can't connect** | Ensure the server is reachable from the internet (use a reverse proxy with HTTPS). claude.ai requires `https://`. Check that `AllowUrlApiKey=1` is set in `[Security]` if using URL-based auth. |
-| **Claude Code says "server not found"** | Check the MCP URL format: `http://localhost:8080/mcp` (not just `localhost:8080`). Ensure the server is running. Try the curl test from the [Installation Guide](installation.md#step-5-verify). |
+| **Claude Code says "server not found"** | Check the MCP URL format: `http://localhost:8080/mcp` (not just `localhost:8080`). Ensure the server is running. Try the curl test from the [Installation Guide](installation.md#step-6-verify). |
 
 ## Admin UI Issues
 
@@ -37,7 +37,7 @@ Common issues when setting up or running mxLore.
 
 | Problem | Solution |
 |---------|----------|
-| **"Access denied for user 'root'"** | The password in `mxLoreMCP.ini` doesn't match your MariaDB root password. Re-check or reset: `mysql -u root -p` should work with the same password. |
+| **"Access denied for user 'root'"** | The password in `mxLoreMCP.ini` doesn't match your MariaDB root password. Re-check or reset: `mysql -u root -p` should work with the same password. If that works and only the first start fails with "Auto-schema failed", you have build 152 or older and a `#` or `\` in the password: install the latest build or use a password without them. |
 | **"Unknown database 'mxai_knowledge'"** | Run: `mysql -u root -p -e "CREATE DATABASE mxai_knowledge CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"` |
 | **Semantic search not working** | Requires MariaDB 11.6+ with VECTOR support. Check your version: `mysql -u root -p -e "SELECT VERSION();"`. Older versions work fine — they just don't have semantic search. |
 

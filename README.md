@@ -30,11 +30,10 @@ Self-hosted MCP server that gives AI coding agents a persistent project memory. 
 |------|------|---------|
 | **1** | Download the server | One ZIP from the [GitHub Releases page](https://github.com/MicrotronX/mxLore/releases/latest) — unzip it into a folder of your choice |
 | **2** | Install MariaDB | [mariadb.org/download](https://mariadb.org/download/) (Windows MSI). Add MariaDB's `bin` folder (e.g. `C:\Program Files\MariaDB 12.3\bin`) to the **system** PATH — otherwise the server cannot load the MariaDB client library and aborts on boot ([details](docs/installation.md)) |
-| **3** | Create database | `mysql -u root -p -e "CREATE DATABASE mxai_knowledge CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"` |
-| **4** | Configure | `copy mxLoreMCP.ini.example mxLoreMCP.ini` — set `Password=` to your MariaDB root password |
-| **5** | Start | `mxLoreMCP.exe` — auto-detects MariaDB, creates schema, starts on port 8080 + 8081 |
+| **3** | Configure | `copy mxLoreMCP.ini.example mxLoreMCP.ini` — set `Password=` to your MariaDB root password |
+| **4** | Start | `mxLoreMCP.exe` (PowerShell: `.\mxLoreMCP.exe`) — auto-detects MariaDB, creates the database and its tables, starts on port 8080 + 8081 |
 
-The console should show `Admin server listening on 127.0.0.1:8081`. **You're halfway there — don't stop.**
+The console should show `Admin server started on port 8081`. **You're halfway there — don't stop.**
 
 ## First Start — From Running Server to Connected AI
 

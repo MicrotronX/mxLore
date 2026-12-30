@@ -2,15 +2,14 @@
 
 Detailed instructions for setting up mxLore on a fresh Windows system.
 
-> **Quick version:** See the [Quick Start](../README.md#quick-start) in README.md.
+> **Quick version:** See [Install the Server](../README.md#install-the-server) in README.md.
 
 ## Prerequisites
 
 - **Windows x64** (Server 2019+, Windows 10/11)
 - **MariaDB 10.6+** (recommended: 11.x for semantic search with VECTOR support)
 - **Claude Code CLI**, claude.ai, Cursor, or any MCP-compatible client
-- **[Node.js](https://nodejs.org/)** — required by 5 of the 8 hooks (Orchestrate,
-  Recall-Gate, Recall-Outcome). Without Node.js the server and all 45 MCP tools work
+- **[Node.js](https://nodejs.org/)** — required by 7 of the 9 hooks. Without Node.js the server and all 46 MCP tools work
   normally, but session state tracking, the Recall-Gate, and the Orchestrator stay
   inactive — silently. Install it before running `/mxSetup`.
 
@@ -36,17 +35,18 @@ During installation:
 > restart the machine or the server process. See
 > [Troubleshooting](troubleshooting.md#server-wont-start) if the error persists.
 
-### Create the database
+You do not need to create a database: the server creates it on the first start.
 
-After installation, open a command prompt (or PowerShell) and run:
+### Recommended: a separate database user
 
-```bash
-mysql -u root -p -e "CREATE DATABASE mxai_knowledge CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+The server works with `root`, but logs a warning. A user with rights on this one database is safer. Open `mysql -u root -p` and run:
+
+```sql
+CREATE USER 'mxlore'@'localhost' IDENTIFIED BY 'your_password';
+GRANT ALL ON mxai_knowledge.* TO 'mxlore'@'localhost';
 ```
 
-Enter the root password you set during installation. You should see no output (success).
-
-**Verify:** `mysql -u root -p -e "SHOW DATABASES;"` should list `mxai_knowledge`.
+Then set `Username=mxlore` and this password in Step 3.
 
 ## Step 2: Extract mxLore
 
@@ -69,16 +69,16 @@ claude-setup/          — Skills, hooks, proxy for Claude Code
 copy mxLoreMCP.ini.example mxLoreMCP.ini
 ```
 
-Open `mxLoreMCP.ini` in a text editor and set your MariaDB root password:
+Open `mxLoreMCP.ini` in a text editor and set the password of the database user:
 
 ```ini
 [Database]
-Password=your_mariadb_root_password
+Password=your_password
 ```
 
 **That's the only required change.** All other defaults work out of the box:
 - `Host=localhost` / `Port=3306` — standard MariaDB
-- `Database=mxai_knowledge` — matches the database you created
+- `Database=mxai_knowledge` — created on the first start
 - `BindAddress=127.0.0.1` — secure localhost-only access
 - MariaDB client library (`libmariadb.dll`) is auto-detected from your installation
 
@@ -98,7 +98,7 @@ LAN access needs the `http://+:8080/` reservation (see Step 4).
 
 `AdminBindAddress` controls the Admin UI (port 8081) and is honoured: default `127.0.0.1`, blank means `127.0.0.1`, `0.0.0.0` means all interfaces.
 
-`BindAddress` (MCP, port 8080) works the same, except that a blank value means all interfaces (`0.0.0.0`).
+`BindAddress` (MCP, port 8080) works the same way.
 
 A specific address (e.g. `127.0.0.1`) needs a URL reservation for exactly that address, and no `http://+:port/` reservation may exist for the same port. While a `+` reservation exists, Windows answers every request with 503:
 
@@ -153,11 +153,11 @@ You only need to do this once. After that, the server runs without admin rights.
 mxLoreMCP.exe
 ```
 
-Or double-click `mxLoreMCPGui.exe` for the GUI version with tray icon.
+In PowerShell type `.\mxLoreMCP.exe`. Or double-click `mxLoreMCPGui.exe` for the GUI version with tray icon.
 
 The server will:
 1. Auto-detect your MariaDB installation (checks registry, `C:\Program Files\MariaDB*`, common paths)
-2. Create all database tables automatically on first boot (using `sql/setup.sql`)
+2. Create the database and all tables automatically on first boot (using `sql/setup.sql`)
 3. XOR-obfuscate the plain text password in the INI (auto-encrypt)
 4. Start the **MCP server** on port 8080
 5. Start the **Admin UI** on port 8081
@@ -165,28 +165,53 @@ The server will:
 
 ### What to expect
 
-Console output should show:
+The console prints one JSON line per message. On the first start, look for these:
 
 ```
-INFO  mxLore v2.4.0 (Build 81) starting...
-INFO  Database connected: mxai_knowledge@localhost
-INFO  Auto-schema: setup.sql executed (fresh install)
-INFO  MCP server started on port 8080
-INFO  Server running on http://127.0.0.1:8080/
-INFO  Admin server started on port 8081
+Database "mxai_knowledge" created
+Auto-schema: setup.sql imported successfully via mysql CLI
+MCP server started on port 8080
+Admin server started on port 8081
 ```
 
 If you see errors, check [Troubleshooting](troubleshooting.md).
 
+### Stopping the server
+
+Press `Ctrl+C` in the console window, or exit the GUI from the tray icon. After a Self-Update the console server runs without a visible window. To stop it then, end `mxLoreMCP.exe` in the Task Manager or run `taskkill /F /IM mxLoreMCP.exe`, and start it again as usual if you want the window back.
+
 ### Optional: Start automatically after a reboot
 
-mxLore does not install itself as a Windows service. The lightest way to survive a reboot is a Scheduled Task that starts the console EXE at system startup (run once in an **Administrator** Command Prompt, adjust the path):
+mxLore does not install itself as a Windows service. A Scheduled Task can start it at system startup, without a logged-in user. Use a small script that also starts the server again when it ends, because after a Self-Update a server without a desktop only exits and waits to be restarted.
 
-```bash
-schtasks /create /tn "mxLore Server" /tr "\"C:\mxLore\mxLoreMCP.exe\"" /sc onstart /ru SYSTEM /rl highest /f
-```
+1. Create `start-mxlore.cmd` in the mxLore folder:
 
-The task runs without a logged-in user; logs still go to `logs\mxLoreMCP.log`. Self-Update restarts the process in place, so the task does not interfere with it. Prefer the GUI EXE instead? Put a shortcut to `mxLoreMCPGui.exe` into `shell:startup` of the account that stays logged in.
+   ```bat
+   @echo off
+   cd /d "%~dp0"
+   :loop
+   mxLoreMCP.exe
+   ping -n 6 127.0.0.1 >nul
+   goto loop
+   ```
+
+2. Register it once in PowerShell **as Administrator** (adjust the path):
+
+   ```powershell
+   $action   = New-ScheduledTaskAction -Execute 'C:\mxLore\start-mxlore.cmd'
+   $trigger  = New-ScheduledTaskTrigger -AtStartup
+   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+   Register-ScheduledTask -TaskName 'mxLore Server' -Action $action -Trigger $trigger -Settings $settings -User 'SYSTEM' -RunLevel Highest
+   Start-ScheduledTask -TaskName 'mxLore Server'
+   ```
+
+   `-ExecutionTimeLimit` matters: by default Windows stops a task after 72 hours.
+
+To stop the server: `Stop-ScheduledTask -TaskName 'mxLore Server'`. Logs still go to `logs\mxLoreMCP.log`.
+
+> **Already using the task from an older version of this guide?** It has the 72-hour limit and does not start the server again after a Self-Update. Remove it with `Unregister-ScheduledTask -TaskName 'mxLore Server'` and register it again as shown above.
+
+Prefer the GUI EXE instead? Put a shortcut to `mxLoreMCPGui.exe` into `shell:startup` of the account that stays logged in.
 
 ## Step 6: Verify
 
