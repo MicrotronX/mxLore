@@ -1552,7 +1552,7 @@ procedure TMxServerBoot.RunAutoSchema;
 var
   Ctx: IMxDbContext;
   Qry: TFDQuery;
-  SetupPath, MysqlExe, CmdLine, BatFile, CredFile: string;
+  SetupPath, MysqlExe, CmdLine, BatFile, CredFile, ErrFile: string;
   NeedSetup: Boolean;
   {$IFDEF MSWINDOWS}
   SI: TStartupInfo;
@@ -1586,7 +1586,7 @@ begin
     if not FileExists(SetupPath) then
     begin
       FLogger.Log(mlError, 'Database is empty and setup.sql not found at ' + SetupPath);
-      FLogger.Log(mlError, 'Please run: mysql -u root -p mxai_knowledge < sql/setup.sql');
+      FLogger.Log(mlError, 'Please run: mysql -u root -p ' + FConfig.DBDatabase + ' < sql/setup.sql');
       raise Exception.Create('Empty database — run setup.sql first (see log)');
     end;
 
@@ -1609,12 +1609,13 @@ begin
     // Same pattern as backup (mx.Admin.Api.Global.pas).
     CredFile := TPath.Combine(ExtractFilePath(ParamStr(0)), '.setup_creds.cnf');
     BatFile := TPath.Combine(ExtractFilePath(ParamStr(0)), '.setup_import.bat');
+    ErrFile := TPath.Combine(ExtractFilePath(ParamStr(0)), '.setup_error.txt');
     try
       // Write temp credentials file (no password on CLI, no batch escaping issues)
       var Creds := TStringList.Create;
       try
         Creds.Add('[client]');
-        Creds.Add('password=' + FConfig.DBPassword);
+        Creds.Add(FConfig.DBPasswordOption);
         Creds.SaveToFile(CredFile, TEncoding.ANSI);
       finally
         Creds.Free;
@@ -1624,9 +1625,9 @@ begin
       var BatLines := TStringList.Create;
       try
         BatLines.Add('@echo off');
-        BatLines.Add(Format('"%s" --defaults-extra-file="%s" --host=%s --port=%d -u %s %s < "%s"',
+        BatLines.Add(Format('"%s" --defaults-extra-file="%s" --host=%s --port=%d -u %s %s < "%s" 2> "%s"',
           [MysqlExe, CredFile, FConfig.DBHost, FConfig.DBPort,
-           FConfig.DBUsername, FConfig.DBDatabase, SetupPath]));
+           FConfig.DBUsername, FConfig.DBDatabase, SetupPath, ErrFile]));
         BatLines.SaveToFile(BatFile, TEncoding.ANSI);
       finally
         BatLines.Free;
@@ -1660,6 +1661,12 @@ begin
       if ExitCode <> 0 then
       begin
         FLogger.Log(mlError, 'mysql exit code ' + IntToStr(ExitCode));
+        try
+          FLogger.Log(mlError, 'mysql: ' + Trim(TFile.ReadAllText(ErrFile, TEncoding.ANSI)));
+        except
+          // Missing or still held by a client that outlived the timeout: the
+          // exit code above and the hint below matter more
+        end;
         FLogger.Log(mlError, 'Please run manually: mysql -u root -p ' + FConfig.DBDatabase + ' < sql/setup.sql');
         raise Exception.Create('Auto-schema failed — mysql exit code ' + IntToStr(ExitCode));
       end;
@@ -1672,6 +1679,8 @@ begin
         System.SysUtils.DeleteFile(CredFile);
       if FileExists(BatFile) then
         System.SysUtils.DeleteFile(BatFile);
+      if FileExists(ErrFile) then
+        System.SysUtils.DeleteFile(ErrFile);
     end;
   finally
     Ctx := nil;

@@ -41,6 +41,32 @@ implementation
 uses
   System.DateUtils, System.IOUtils;
 
+// Self-Update starts the new process about 1.5 s before the old one ends, and
+// the old one keeps the log open until then. Without this wait the new server
+// stops at once with "file is used by another process". Runs before the
+// rotation, which cannot move an open file either. After the time limit the
+// normal open below raises the real error.
+procedure WaitForLogFile(const ALogFile: string);
+const
+  MAX_WAIT_MS = 15000;
+var
+  Start: UInt64;
+begin
+  Start := TThread.GetTickCount64;
+  while FileExists(ALogFile) do
+    try
+      TFileStream.Create(ALogFile, fmOpenReadWrite or fmShareDenyWrite).Free;
+      Exit;
+    except
+      on EFOpenError do
+      begin
+        if TThread.GetTickCount64 - Start > MAX_WAIT_MS then
+          Exit;
+        Sleep(250);
+      end;
+    end;
+end;
+
 constructor TStructuredLogger.Create(const ALogFile: string;
   const ALogLevel: string; AConsoleOutput: Boolean);
 var
@@ -60,6 +86,8 @@ begin
   LogDir := ExtractFilePath(ALogFile);
   if (LogDir <> '') and not DirectoryExists(LogDir) then
     ForceDirectories(LogDir);
+
+  WaitForLogFile(ALogFile);
 
   // Log rotation: max 5MB per file, keep 5 rotated files
   RotateIfNeeded(ALogFile, 5 * 1024 * 1024, 5);

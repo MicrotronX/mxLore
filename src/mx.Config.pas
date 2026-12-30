@@ -65,6 +65,10 @@ type
   public
     constructor Create(const AIniPath: string);
 
+    // password="..." line for a MariaDB option file. Unquoted, the client would
+    // cut the value at # and change it at a backslash.
+    function DBPasswordOption: string;
+
     // Database
     property DBHost: string read FDBHost;
     property DBPort: Integer read FDBPort;
@@ -135,6 +139,13 @@ uses
 
 const
   XKEY = $A3;
+
+function TMxConfig.DBPasswordOption: string;
+begin
+  // Escape the backslash first, then the double quote
+  Result := 'password="' + StringReplace(StringReplace(FDBPassword,
+    '\', '\\', [rfReplaceAll]), '"', '\"', [rfReplaceAll]) + '"';
+end;
 
 function mxListenerPrefix(const ABindAddress: string; APort: Integer): string;
 var

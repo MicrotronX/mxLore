@@ -289,9 +289,7 @@ begin
   var Creds := TStringList.Create;
   try
     Creds.Add('[mysqldump]');
-    // Option-file quoting: escape backslash first, then double quote
-    Creds.Add('password="' + StringReplace(StringReplace(AConfig.DBPassword,
-      '\', '\\', [rfReplaceAll]), '"', '\"', [rfReplaceAll]) + '"');
+    Creds.Add(AConfig.DBPasswordOption);
     try
       Creds.SaveToFile(CredFile, TEncoding.ANSI);
     except
