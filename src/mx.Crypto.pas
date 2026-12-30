@@ -49,6 +49,13 @@ function MxGenerateRandomHex(AByteCount: Integer): string;
 function MxDeriveKey(const ASecret: string; const ASalt: TBytes;
   AIterations, AKeyLen: Integer): TBytes;
 
+/// <summary>
+///   Verifies an ECDSA P-256 signature (64 bytes, r and s) over the SHA-256 of
+///   AData. APublicBlob is a CNG ECCPUBLICBLOB (72 bytes, magic ECS1). Returns
+///   False for anything that is not a valid signature, never raises for it.
+/// </summary>
+function MxVerifyEcdsaP256(const AData, ASignature, APublicBlob: TBytes): Boolean;
+
 implementation
 
 uses
@@ -73,6 +80,18 @@ function BCryptCloseAlgorithmProvider(hAlgorithm: Pointer;
 function BCryptDeriveKeyPBKDF2(hPrf: Pointer; pbPassword: PByte;
   cbPassword: ULONG; pbSalt: PByte; cbSalt: ULONG; cIterations: UInt64;
   pbDerivedKey: PByte; cbDerivedKey: ULONG; dwFlags: ULONG): Integer;
+  stdcall; external 'bcrypt.dll';
+
+function BCryptImportKeyPair(hAlgorithm, hImportKey: Pointer;
+  pszBlobType: PWideChar; var phKey: Pointer; pbInput: PByte; cbInput: ULONG;
+  dwFlags: ULONG): Integer;
+  stdcall; external 'bcrypt.dll';
+
+function BCryptVerifySignature(hKey, pPaddingInfo: Pointer; pbHash: PByte;
+  cbHash: ULONG; pbSignature: PByte; cbSignature: ULONG; dwFlags: ULONG): Integer;
+  stdcall; external 'bcrypt.dll';
+
+function BCryptDestroyKey(hKey: Pointer): Integer;
   stdcall; external 'bcrypt.dll';
 
 const
@@ -158,6 +177,46 @@ begin
 
   SecretBytes := TEncoding.UTF8.GetBytes(ASecret);
   Result := PBKDF2_SHA256(SecretBytes, ASalt, AIterations, AKeyLen);
+end;
+
+function MxVerifyEcdsaP256(const AData, ASignature, APublicBlob: TBytes): Boolean;
+const
+  ECDSA_P256_BLOB_LEN      = 72;
+  ECDSA_P256_SIGNATURE_LEN = 64;
+var
+  Hasher: THashSHA2;
+  Hash: TBytes;
+  Alg, Key: Pointer;
+  Status: Integer;
+begin
+  Result := False;
+  if (Length(AData) = 0) or (Length(ASignature) <> ECDSA_P256_SIGNATURE_LEN)
+     or (Length(APublicBlob) <> ECDSA_P256_BLOB_LEN) then
+    Exit;
+
+  Hasher := THashSHA2.Create;  // SHA-256
+  Hasher.Update(AData, Length(AData));
+  Hash := Hasher.HashAsBytes;
+
+  Alg := nil;
+  Status := BCryptOpenAlgorithmProvider(Alg, 'ECDSA_P256', nil, 0);
+  if Status <> 0 then
+    raise Exception.CreateFmt(
+      'ECDSA: BCryptOpenAlgorithmProvider failed (NTSTATUS 0x%.8x)', [Status]);
+  try
+    Key := nil;
+    if BCryptImportKeyPair(Alg, nil, 'ECCPUBLICBLOB', Key, PByte(APublicBlob),
+         Length(APublicBlob), 0) <> 0 then
+      Exit;
+    try
+      Result := BCryptVerifySignature(Key, nil, PByte(Hash), Length(Hash),
+        PByte(ASignature), Length(ASignature), 0) = 0;
+    finally
+      BCryptDestroyKey(Key);
+    end;
+  finally
+    BCryptCloseAlgorithmProvider(Alg, 0);
+  end;
 end;
 
 function MxHashKey(const ARawKey: string): string;

@@ -22,7 +22,7 @@ type
     LatestTag     : string;
     ReleaseName   : string;
     ZipUrl        : string;
-    ZipSha256     : string;
+    SigUrl        : string;
     LastCheckedAt : TDateTime;
     ErrorMessage  : string;
   end;
@@ -55,6 +55,12 @@ function  ParseTagName(const ATag: string): Integer;
 function  CompareBuild(ACurrent, ALatest: Integer): TMxUpdateState;
 function  VerifySHA256(const AFilePath, AExpectedHex: string): Boolean;
 function  IsPathWithin(const ABaseDir, AZipEntryName: string): Boolean;
+
+// Checks the content of a release's .sig file: base64(payload) "." base64(signature).
+// On success ASha256 is the signed checksum of the ZIP, otherwise AReason says why.
+function  CheckPackageSignature(const ASigText: string;
+  const AKeys: array of string; ATagBuild, ACurrentBuild: Integer;
+  out ASha256, AReason: string): Boolean;
 
 function  MarkerFilePath: string;
 procedure WriteMarker(const AMarkerPath: string; const AMarker: TMxUpdateMarker);
@@ -98,10 +104,23 @@ uses
   System.Classes, System.IniFiles, System.RegularExpressions, System.IOUtils,
   System.Hash, System.StrUtils, System.DateUtils, System.SyncObjs,
   System.Net.HttpClient, System.Net.URLClient, System.Zip, System.TypInfo,
+  System.NetEncoding,
   {$IFDEF MSWINDOWS} Winapi.Windows, {$ENDIF}
-  mx.Errors, mx.Types;
+  mx.Crypto, mx.Errors, mx.Types;
 
 const
+  // Public keys (CNG ECCPUBLICBLOB, base64) that may sign a server release.
+  // Either one is enough. The private halves are not in this repository:
+  // scripts/release-sign.ps1 creates and uses them.
+  UPDATE_PUBLIC_KEYS: array[0..1] of string = (
+    'RUNTMSAAAADILe+JRzrGyVnWybXTPXLebQsbKR2Eu9KQVbdIOwlnIgotkFu948B3J1QfTVtVKh0pB+Q23uc32H2beZLVjRuE',  // release key
+    'RUNTMSAAAACgd3Br7XMr3oby3j5KjD6W2yEapM7tAapiOhnNBpoVdC1Blfd/ahs+oECETPOeNwEp/KlGiYcPwm42WLaalKGQ'   // reserve key, private half kept offline
+  );
+  UPDATE_SIGNATURE_PURPOSE = 'mxlore-server-update';
+  UPDATE_SIGNATURE_MAX_LEN = 4096;
+  UPDATE_REFUSED_HINT = '. Nothing was changed. Do not install this package ' +
+    'by hand until the cause is known.';
+
   // SYNC NOTE: mirrors mx.Tool.Fetch.pas:IsHostAllowed for GitHub.
   // If shared mx.Logic.HttpSafety.pas is ever built, delete this.
   // github.com is the initial host for browser_download_url (redirects
@@ -390,6 +409,65 @@ begin
   Result := SameText(Actual, AExpectedHex);
 end;
 
+function CheckPackageSignature(const ASigText: string;
+  const AKeys: array of string; ATagBuild, ACurrentBuild: Integer;
+  out ASha256, AReason: string): Boolean;
+var
+  Parts: TArray<string>;
+  Payload, Signature: TBytes;
+  Key: string;
+  Known: Boolean;
+  Json: TJSONValue;
+  Build: Integer;
+begin
+  Result := False;
+  ASha256 := '';
+  AReason := 'The signature file is damaged';
+  if Length(ASigText) > UPDATE_SIGNATURE_MAX_LEN then Exit;
+  Parts := ASigText.Trim.Split(['.']);
+  if Length(Parts) <> 2 then Exit;
+  Payload   := TNetEncoding.Base64.DecodeStringToBytes(Parts[0]);
+  Signature := TNetEncoding.Base64.DecodeStringToBytes(Parts[1]);
+
+  Known := False;
+  for Key in AKeys do
+    if (Key <> '') and MxVerifyEcdsaP256(Payload, Signature,
+         TNetEncoding.Base64.DecodeStringToBytes(Key)) then
+    begin
+      Known := True;
+      Break;
+    end;
+  if not Known then
+  begin
+    AReason := 'The package is not signed by mxLore';
+    Exit;
+  end;
+
+  // Only signed content from here on
+  Json := TJSONObject.ParseJSONValue(TEncoding.UTF8.GetString(Payload));
+  try
+    if not (Json is TJSONObject) then Exit;
+    if TJSONObject(Json).GetValue<string>('purpose', '') <> UPDATE_SIGNATURE_PURPOSE then
+    begin
+      AReason := 'The signature is not for a server update';
+      Exit;
+    end;
+    Build := TJSONObject(Json).GetValue<Integer>('build', -1);
+    if (Build <> ATagBuild) or (Build <= ACurrentBuild) then
+    begin
+      AReason := Format('The signature is for build %d, the release says ' +
+        'build %d, this server runs build %d', [Build, ATagBuild, ACurrentBuild]);
+      Exit;
+    end;
+    ASha256 := TJSONObject(Json).GetValue<string>('sha256', '');
+    if Length(ASha256) <> 64 then Exit;
+  finally
+    Json.Free;
+  end;
+  AReason := '';
+  Result := True;
+end;
+
 function IsPathWithin(const ABaseDir, AZipEntryName: string): Boolean;
 var
   Base, Target: string;
@@ -508,7 +586,7 @@ var
   Json: TJSONValue;
   Obj, Asset: TJSONObject;
   AssetsArr: TJSONArray;
-  Digest, TagName: string;
+  TagName, ZipName: string;
   LatestBuild: Integer;
   Uri: TURI;
   UsedCache: Boolean;
@@ -639,14 +717,20 @@ begin
             if AssetName.ToLower.EndsWith('.zip') and (AssetSize > 0) then
             begin
               Result.ZipUrl := Asset.GetValue<string>('browser_download_url', '');
-              Digest := Asset.GetValue<string>('digest', '');
-              if Digest.StartsWith('sha256:', True) then
-                Result.ZipSha256 := Digest.Substring(7)
-              else
-                Result.ZipSha256 := '';
+              ZipName := AssetName;
               Break;
             end;
           end;
+          if ZipName <> '' then
+            for AssetIdx := 0 to AssetsArr.Count - 1 do
+            begin
+              Asset := AssetsArr.Items[AssetIdx] as TJSONObject;
+              if SameText(Asset.GetValue<string>('name', ''), ZipName + '.sig') then
+              begin
+                Result.SigUrl := Asset.GetValue<string>('browser_download_url', '');
+                Break;
+              end;
+            end;
         end;
       end;
     finally
@@ -666,75 +750,37 @@ begin
   end;
 end;
 
-function ResolveCompanionSha256(const AInfo: TMxUpdateInfo): string;
-var
-  Http: THTTPClient;
-  Url, TxtUrl, ZipName, Hex, Line, AssetName: string;
-  Response: IHTTPResponse;
-  Json: TJSONValue;
-  Obj, Asset: TJSONObject;
-  AssetsArr: TJSONArray;
-  I: Integer;
-  Lines, Parts: TArray<string>;
+procedure RefusePackage(const ACode, AReason: string);
 begin
-  Result := '';
-  Url := Format('https://api.github.com/repos/%s/releases/latest',
-                [gConfig.GithubRepo]);
-  Http := THTTPClient.Create;
-  try
-    Http.Accept := 'application/vnd.github+json';
-    Response := Http.Get(Url);
-    if (Response.StatusCode < 200) or (Response.StatusCode >= 300) then Exit;
-    Json := TJSONObject.ParseJSONValue(Response.ContentAsString(TEncoding.UTF8));
-    if not (Json is TJSONObject) then Exit;
-    try
-      Obj := TJSONObject(Json);
-      if not Obj.TryGetValue<TJSONArray>('assets', AssetsArr) then Exit;
-      ZipName := ExtractFileName(AInfo.ZipUrl);
-      TxtUrl := '';
-      for I := 0 to AssetsArr.Count - 1 do
-      begin
-        Asset := AssetsArr.Items[I] as TJSONObject;
-        AssetName := Asset.GetValue<string>('name', '');
-        if SameText(AssetName, 'SHA256SUMS.txt') or
-           SameText(AssetName, ZipName + '.sha256') then
-        begin
-          TxtUrl := Asset.GetValue<string>('browser_download_url', '');
-          Break;
-        end;
-      end;
-      if TxtUrl = '' then Exit;
+  UpdateLog(ACode + ': ' + AReason);
+  raise EMxError.Create(ACode, AReason + UPDATE_REFUSED_HINT, 500);
+end;
 
-      Response := Http.Get(TxtUrl);
-      if (Response.StatusCode < 200) or (Response.StatusCode >= 300) then Exit;
-      Lines := Response.ContentAsString(TEncoding.UTF8).Split([#10]);
-      for Line in Lines do
-      begin
-        Parts := Line.Split([' ', #9], TStringSplitOptions.ExcludeEmpty);
-        if Length(Parts) >= 1 then
-        begin
-          Hex := Parts[0].Trim;
-          if (Length(Hex) = 64) and
-             ((Length(Parts) = 1) or SameText(Parts[High(Parts)], ZipName)) then
-          begin
-            Result := Hex;
-            Exit;
-          end;
-        end;
-      end;
-    finally
-      Json.Free;
-    end;
-  finally
-    Http.Free;
-  end;
+// Loads the release's .sig file and returns the checksum the ZIP must have.
+// GitHub's own digest is not used: it comes from the same place as the ZIP.
+function FetchSignedSha256(AHttp: THTTPClient; const AInfo: TMxUpdateInfo): string;
+var
+  Response: IHTTPResponse;
+  Reason: string;
+begin
+  if AInfo.SigUrl = '' then
+    RefusePackage('SIGNATURE_FAIL', 'The release has no signature file');
+  if not IsHostAllowed(TURI.Create(AInfo.SigUrl).Host) then
+    RefusePackage('SIGNATURE_FAIL', 'The signature file is on a host that is not allowed');
+  Response := AHttp.Get(AInfo.SigUrl);
+  if (Response.StatusCode < 200) or (Response.StatusCode >= 300) then
+    raise EMxError.Create('DOWNLOAD_FAIL',
+      Format('signature file: http %d', [Response.StatusCode]), 500);
+  if not CheckPackageSignature(Response.ContentAsString(TEncoding.UTF8),
+       UPDATE_PUBLIC_KEYS, AInfo.LatestBuild, MXAI_BUILD, Result, Reason) then
+    RefusePackage('SIGNATURE_FAIL', Reason);
 end;
 
 function MxSelfUpdate_DownloadZip(var AInfo: TMxUpdateInfo): string;
 var
   Http: THTTPClient;
   Response: IHTTPResponse;
-  FileName, LocalPath: string;
+  FileName, LocalPath, SignedSha256: string;
   Stream: TFileStream;
   Uri: TURI;
 begin
@@ -767,6 +813,9 @@ begin
         'host not allowed: ' + Uri.Host, 500);
     end;
 
+    // Before the ZIP: nothing large is loaded for an unsigned release.
+    SignedSha256 := FetchSignedSha256(Http, AInfo);
+
     // M3 Task 12b (Bug#3052): network exceptions mid-download leave a
     // partial .zip behind; the HTTP-status error path below already
     // deletes it, but the raise path did not. Clean up the partial
@@ -795,24 +844,12 @@ begin
         Format('http %d', [Response.StatusCode]), 500);
     end;
 
-    if AInfo.ZipSha256 = '' then
-      AInfo.ZipSha256 := ResolveCompanionSha256(AInfo);
-
-    if AInfo.ZipSha256 = '' then
+    if not VerifySHA256(LocalPath, SignedSha256) then
     begin
       TFile.Delete(LocalPath);
       AInfo.State := usError;
-      raise EMxError.Create('INTEGRITY_FAIL',
-        'No SHA-256 available (neither digest nor companion asset)', 500);
-    end;
-
-    if not VerifySHA256(LocalPath, AInfo.ZipSha256) then
-    begin
-      WriteLn(ErrOutput, '[CRITICAL] SHA-256 MISMATCH on downloaded zip: ',
-        LocalPath);
-      TFile.Delete(LocalPath);
-      AInfo.State := usError;
-      raise EMxError.Create('INTEGRITY_FAIL', 'SHA-256 mismatch', 500);
+      RefusePackage('INTEGRITY_FAIL',
+        'The downloaded package does not match its signature');
     end;
 
     Result := LocalPath;
@@ -1434,9 +1471,9 @@ begin
   end;
 
   Info := MxSelfUpdate_Check(False);
-  UpdateLog(Format('Check state=%s current=%d latest=%d zip=%s sha=%s',
+  UpdateLog(Format('Check state=%s current=%d latest=%d zip=%s sig=%s',
     [GetEnumName(TypeInfo(TMxUpdateState), Ord(Info.State)),
-     Info.CurrentBuild, Info.LatestBuild, Info.ZipUrl, Info.ZipSha256]));
+     Info.CurrentBuild, Info.LatestBuild, Info.ZipUrl, Info.SigUrl]));
   if Info.State <> usUpdateAvailable then
     raise EMxError.Create('UPDATE_FAIL',
       'no update available (state=' +
@@ -1941,6 +1978,52 @@ begin
   end;
 end;
 
+procedure RunPackageSignatureTests;
+const
+  // Throwaway keys, their private halves were never stored.
+  KeyA = 'RUNTMSAAAABPdDlmRRZiI/uoaXxy78oSMSvGcLmW80myQphINGbBue8X/mow' +
+         'imDGXJwZZJsxSRDf9bAMLxD0lJaSBns8q9Lh';
+  KeyB = 'RUNTMSAAAAC/U1zd5wzW5LNQzp5y4qD/VIs73735znTFqjxcEAQWfPU/hdkD' +
+         'J85VKTKl2LFqzhzwSsKeTfqLvpVJSd+4Zqck';
+  Sha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+  // {"purpose":"mxlore-server-update","build":153,"sha256":"<Sha>"}
+  Payload = 'eyJwdXJwb3NlIjoibXhsb3JlLXNlcnZlci11cGRhdGUiLCJidWlsZCI6MTUzLCJzaGEy' +
+            'NTYiOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5Yjkz' +
+            'NGNhNDk1OTkxYjc4NTJiODU1In0=';
+  SigA = 'hGFCZddhSoUMq/uM5h8HCq2sJt5q8KPv3utVDKEkwD6nBO4Nv+uCstQPLBh0R1XZ' +
+         'emrNPomq35eiksZIZQQl3A==';
+  SigB = 'I0PJPzPzz+KTqL4kRMDPwebImZvaNZiqd2C2/ZqDyAjF58Yry7jWdm06CX0qzRA6' +
+         'OglgKxDLq5wYsA51xaNxuA==';
+  SigForeign = 'SfODOdg8xVKtg1NFYtikiWOXsOScK4TeTcXBjpruHC8BBKlCSqQgqn/sRiDbtGEj' +
+         'pf933VAtW4s2GAzFcWhRqA==';
+  // Same, but purpose "mxlore-other", signed with key A
+  OtherPayload = 'eyJwdXJwb3NlIjoibXhsb3JlLW90aGVyIiwiYnVpbGQiOjE1Mywic2hhMjU2Ijoi' +
+            'ZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5' +
+            'NTk5MWI3ODUyYjg1NSJ9';
+  OtherSig = 'QbR7wF1OYmvaqABTf+QTplJK64Mpa3v6+IrURUTeLMghM0SLgZbFNnT/7nMqpyup' +
+         'UNM/WQQHTJl0WhKdCGUpFw==';
+var
+  S, R: string;
+
+  function Check(const ASig: string; ATag, ACurrent: Integer): Boolean;
+  begin
+    Result := CheckPackageSignature(ASig, [KeyA, KeyB], ATag, ACurrent, S, R);
+  end;
+
+begin
+  TAssert(    Check(Payload + '.' + SigA, 153, 152) and (S = Sha), 'signature first key accepted');
+  TAssert(    Check(Payload + '.' + SigB + #13#10, 153, 152),      'signature second key accepted');
+  TAssert(not Check(Payload + '.' + SigForeign, 153, 152),         'signature foreign key rejected');
+  TAssert(not Check(OtherPayload + '.' + SigA, 153, 152),          'signature changed payload rejected');
+  TAssert(not Check(OtherPayload + '.' + OtherSig, 153, 152),      'signature other purpose rejected');
+  TAssert(not Check(Payload + '.' + SigA, 160, 152),               'signature old package under new tag rejected');
+  TAssert(not Check(Payload + '.' + SigA, 153, 153),               'signature same build rejected');
+  TAssert(not Check('', 153, 152),                                'signature empty file rejected');
+  TAssert(not Check(Payload, 153, 152),                           'signature missing part rejected');
+  TAssert(not CheckPackageSignature(Payload + '.' + SigA, ['', KeyB],
+    153, 152, S, R),                                              'signature empty key slot is no key');
+end;
+
 procedure RunIsPathWithinTests;
 const
   Base = 'C:\app\';
@@ -2096,6 +2179,7 @@ begin
   RunParseTagNameTests;
   RunCompareBuildTests;
   RunVerifySHA256Tests;
+  RunPackageSignatureTests;
   RunIsPathWithinTests;
   RunMarkerFileTests;
   RunResetPostUpdateStateTests;

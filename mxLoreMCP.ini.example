@@ -141,6 +141,8 @@ Enabled=1
 
 ; "owner/repo" format. Hits https://api.github.com/repos/<GithubRepo>/releases/latest
 ; Only build-NN tags are recognised (ParseTagName regex ^build-(\d+)$).
+; Only packages signed with the mxLore release key are installed, so another
+; repo works only if it carries our signed releases.
 GithubRepo=MicrotronX/mxLore
 
 ; Minutes between actual GitHub API hits. Cached result returned in-between.

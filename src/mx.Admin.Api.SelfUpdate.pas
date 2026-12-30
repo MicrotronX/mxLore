@@ -54,7 +54,6 @@ begin
   Result.AddPair('latest_tag',     AInfo.LatestTag);
   Result.AddPair('release_name',   AInfo.ReleaseName);
   Result.AddPair('zip_url',        AInfo.ZipUrl);
-  Result.AddPair('zip_sha256',     AInfo.ZipSha256);
   Result.AddPair('last_checked',
     FormatDateTime('yyyy-mm-dd"T"hh:nn:ss"Z"', AInfo.LastCheckedAt));
   Result.AddPair('error_message',  AInfo.ErrorMessage);

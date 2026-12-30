@@ -26,7 +26,7 @@
 -- This avoids ALTER TABLE migrations when adding new values.
 -- =============================================================================
 
-USE mxai_knowledge;
+-- No USE here: the caller names the database (server: [Database] Database=).
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 

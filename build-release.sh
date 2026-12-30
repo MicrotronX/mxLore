@@ -21,12 +21,22 @@ if [ -n "${LEAK}" ]; then
   echo "GATE FAILED: private orchestrator files are tracked:"; echo "${LEAK}"; exit 1
 fi
 
+# Server EXEs: both must be the build that the source names. A stale EXE would
+# be offered as an update forever (and would lack the signature check).
+BUILD=$(grep -E '^ +MXAI_BUILD +=' "${SRCDIR}/src/mx.Types.pas" | grep -oE '[0-9]+')
+[ -n "${BUILD}" ] || { echo "ERROR: MXAI_BUILD not found in src/mx.Types.pas"; exit 1; }
+for exe in mxLoreMCP.exe mxLoreMCPGui.exe; do
+  [ -f "${SRCDIR}/${exe}" ] || { echo "ERROR: missing ${exe}"; exit 1; }
+  ver=$(cd "${SRCDIR}" && pwsh -NoProfile -Command "(Get-Item '${exe}').VersionInfo.FileVersion" | tr -d '\r')
+  [ "${ver}" = "${VERSION}.${BUILD}" ] || { echo "ERROR: ${exe} is ${ver:-unknown}, expected ${VERSION}.${BUILD}"; exit 1; }
+done
+
 # Orchestrator: release builds only via build.sh (-trimpath, no local paths in the EXE)
 ORCH_EXE="${SRCDIR}/release/orchestrator-build/mxLoreOrchestrator.exe"
 bash "${ORCH}/build.sh" "${ORCH_EXE}" || { echo "Orchestrator build failed (Go on PATH?)"; exit 1; }
 
 # Clean
-rm -rf "release/${BASENAME}" "${ZIPFILE}"
+rm -rf "release/${BASENAME}" "${ZIPFILE}" "${ZIPFILE}.sig"
 mkdir -p "${OUTDIR}/sql" "${OUTDIR}/admin/www/js" "${OUTDIR}/admin/www/js/lib" "${OUTDIR}/admin/www/css" "${OUTDIR}/lib" "${OUTDIR}/claude-setup/proxy"
 
 # Server EXEs
@@ -139,6 +149,10 @@ else
   echo "No zip tool found. Manual ZIP: compress release/${BASENAME}/"
   echo "Tools: 7z, zip, or Windows Explorer right-click > Send to > Compressed folder"
 fi
+
+# Self-Update installs only signed packages: publish the ZIP and the .sig together
+pwsh -NoProfile -File "${SRCDIR}/scripts/release-sign.ps1" sign -Zip "${ZIPFILE}" -Build "${BUILD}" \
+  || { echo "ERROR: package not signed, do not publish it"; exit 1; }
 
 echo ""
 echo "Done. Test the release on a clean machine with:"

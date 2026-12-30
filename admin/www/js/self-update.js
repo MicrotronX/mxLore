@@ -225,9 +225,16 @@
             polling = false;
             return;
           }
-          // Fallback: if the poll caught the server-down phase and the
-          // response is now back, treat any response as success.
-          if (serverWasDown) {
+          // A refused or failed install must never look like a success.
+          if (data && data.state === 'error') {
+            renderError(ensureBanner(), data.error_message);
+            targetBuild = null;
+            polling = false;
+            return;
+          }
+          // Fallback for a page opened in the middle of an update: the old
+          // build is unknown, so a server that is back counts as success.
+          if (serverWasDown && targetBuild == null) {
             if (data && data.build_current != null) {
               lastKnownBuild = data.build_current;
             }
@@ -241,12 +248,6 @@
               lastKnownBuild = data.build_current;
             }
             renderSuccess(ensureBanner(), data);
-            targetBuild = null;
-            polling = false;
-            return;
-          }
-          if (data && data.state === 'error') {
-            renderError(ensureBanner(), data.error_message);
             targetBuild = null;
             polling = false;
             return;
